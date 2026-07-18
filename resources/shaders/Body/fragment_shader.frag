@@ -25,6 +25,7 @@ uniform vec3 camPosition;
 
 uniform float near_plane;
 uniform float far_plane;
+uniform float shadowFarPlane;
 
 uniform vec3  ambient_coeffs;
 uniform vec3  diffuse_coeffs;
@@ -34,6 +35,7 @@ vec3 LightPosition = {0, 0, 0};
 
 uniform sampler2D shadowMap;
 uniform samplerCube PointShadowMap;
+uniform bool isLightSource;
 
 vec3 gridSamplingDisk[20] = vec3[]
 (
@@ -61,11 +63,22 @@ float PointsShadowCalculation(samplerCube shadowMap, vec3 fragPos)
 {
     vec3 fragToLight = fragPos - LightPosition.xyz;
     float closestDepth = texture(shadowMap, fragToLight).x;
-    closestDepth *= far_plane;
+    closestDepth *= shadowFarPlane;
     float currentDepth = length(fragToLight);
 
-    float bias = max(0.05 * (1.0 - dot(to_fs.normal, fragToLight)), 0.005);
-    float shadow = currentDepth -  bias > closestDepth ? 0.0 : 1.0;
+    vec3 normal = normalize(to_fs.normal);
+    vec3 lightDirection = normalize(-fragToLight);
+    float bias = max(0.02 * (1.0 - dot(normal, lightDirection)), 0.002);
+    float diskRadius = max(currentDepth * 0.002, 0.005);
+    float visibility = 0.0;
+    for (int sampleIndex = 0; sampleIndex < 20; ++sampleIndex)
+    {
+        float sampledDepth = texture(shadowMap,
+                                     fragToLight + gridSamplingDisk[sampleIndex] * diskRadius).r;
+        sampledDepth *= shadowFarPlane;
+        visibility += currentDepth - bias <= sampledDepth ? 1.0 : 0.0;
+    }
+    float shadow = visibility / 20.0;
 
     // float shadow = 0.0;
     // float bias = 0.15;
@@ -136,10 +149,18 @@ void main()
 {
     vec3 lightColor = {1, 1, 1};
     vec4 temp = texture(colorTexture, to_fs.v_texcoord);
+
+    if (isLightSource)
+    {
+        fragColor = temp;
+        return;
+    }
+
+    float shadowFactor = PointsShadowCalculation(PointShadowMap, to_fs.positionWorld.xyz);
     texture_Pr texture_properties;
-    texture_properties.ambient = temp.xyz * ambient_coeffs;
-    texture_properties.diffuse = temp.xyz * diffuse_coeffs * PointsShadowCalculation(PointShadowMap, to_fs.positionWorld.xyz);
-    texture_properties.specular = temp.xyz * specular_coeffs * PointsShadowCalculation(PointShadowMap, to_fs.positionWorld.xyz);
+    texture_properties.ambient = temp.xyz * 0.04;
+    texture_properties.diffuse = temp.xyz * diffuse_coeffs * shadowFactor;
+    texture_properties.specular = temp.xyz * specular_coeffs * shadowFactor;
     texture_properties.shininess = shininess;
 
     fragColor = calcLight(to_fs.normal, LightPosition, to_fs.positionWorld.xyz, lightColor, camPosition, texture_properties);

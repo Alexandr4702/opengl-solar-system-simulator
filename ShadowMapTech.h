@@ -15,6 +15,7 @@
 
 #include <iostream>
 #include <algorithm>
+#include <cmath>
 
 class ShadowMapFBO : public QOpenGLFunctions
 {
@@ -140,14 +141,7 @@ public:
         const unsigned int shadowMapSize = std::max(Width, Height);
         _width = shadowMapSize;
         _height = shadowMapSize;
-        _projectiveMatrix = glm::perspective(glm::radians(90.0f), static_cast<float>(_width) / static_cast<float>(_height), _nearPlane, _farPlane);
-
-        _sidesMatrixes[0] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
-        _sidesMatrixes[1] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
-        _sidesMatrixes[2] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
-        _sidesMatrixes[3] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
-        _sidesMatrixes[4] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f));
-        _sidesMatrixes[5] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+        updateProjectionMatrices();
 
         _shadowMapFBO->Init(_width, _height);
 
@@ -177,8 +171,12 @@ public:
 
     void set_FarNear(float nearPlane, float farPlane)
     {
+        if (std::abs(_nearPlane - nearPlane) < 1.0e-6f &&
+            std::abs(_farPlane - farPlane) < 1.0e-3f)
+            return;
         _farPlane = farPlane;
         _nearPlane = nearPlane;
+        updateProjectionMatrices();
     }
 
     void prepeBeforeGeneratingShadowMap()
@@ -245,6 +243,18 @@ public:
 
     uint _width = 1024;
     uint _height = 1024;
+
+private:
+    void updateProjectionMatrices()
+    {
+        _projectiveMatrix = glm::perspective(glm::radians(90.0f), 1.0f, _nearPlane, _farPlane);
+        _sidesMatrixes[0] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+        _sidesMatrixes[1] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+        _sidesMatrixes[2] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        _sidesMatrixes[3] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+        _sidesMatrixes[4] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+        _sidesMatrixes[5] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+    }
 };
 
 #endif // __SHADOWMAP_H__

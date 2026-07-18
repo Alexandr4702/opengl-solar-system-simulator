@@ -43,7 +43,7 @@ void main()
     to_fs.lightSystemCoordinateFragPos = projective_matrix * light_matrix * worldPos;
 
     to_fs.v_texcoord = texture_coordinate;
-    to_fs.normal     = mat3(world_matrix) * normal;
+    to_fs.normal     = mat3(transpose(inverse(world_matrix))) * normal;
     to_fs.positionWorld   = worldPos;
     to_fs.positionCam     = posCam;
     to_fs.posProjected    = gl_Position;
