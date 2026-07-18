@@ -2,7 +2,7 @@
 #define __SHADOWMAP_H__
 
 #include <QOpenGLShaderProgram>
-#include <QGLContext>
+#include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QOpenGLExtraFunctions>
 #include <Eigen/Core>
@@ -14,6 +14,7 @@
 #include "camera.h"
 
 #include <iostream>
+#include <algorithm>
 
 class ShadowMapFBO : public QOpenGLFunctions
 {
@@ -136,6 +137,9 @@ public:
     }
     bool Init(unsigned int Width, unsigned int Height)
     {
+        const unsigned int shadowMapSize = std::max(Width, Height);
+        _width = shadowMapSize;
+        _height = shadowMapSize;
         _projectiveMatrix = glm::perspective(glm::radians(90.0f), static_cast<float>(_width) / static_cast<float>(_height), _nearPlane, _farPlane);
 
         _sidesMatrixes[0] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
@@ -183,18 +187,18 @@ public:
         glClear(GL_DEPTH_BUFFER_BIT);
         _shaderProgramTechMap.bind();
 
-        if (_near_planeLocation > 0)
-            glUniform1f(_far_planeLocation, _nearPlane);
+        if (_near_planeLocation >= 0)
+            glUniform1f(_near_planeLocation, _nearPlane);
 
-        if (_far_planeLocation > 0)
+        if (_far_planeLocation >= 0)
             glUniform1f(_far_planeLocation, _farPlane);
 
-        if (_lightPosLocation > 0)
+        if (_lightPosLocation >= 0)
             glUniform3fv(_lightPosLocation, 1, glm::value_ptr(_lightPos));
 
         for (int i = 0; i < 6; i++)
         {
-            if (_shadowMatrixesLocations[i] > 0)
+            if (_shadowMatrixesLocations[i] >= 0)
             {
                 glUniformMatrix4fv(_shadowMatrixesLocations[i], 1, GL_FALSE, glm::value_ptr(_sidesMatrixes[i]));
             }

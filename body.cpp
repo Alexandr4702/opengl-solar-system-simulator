@@ -377,6 +377,7 @@ bool Body::ImportTestModel()
 
 void Mesh::draw(QOpenGLShaderProgram &program)
 {
+    QOpenGLVertexArrayObject::Binder vaoBinder(m_vao.get());
     m_arrayBuf->bind();
     m_indexBuf->bind();
     m_mat->bindTexture(program);

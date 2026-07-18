@@ -2,6 +2,7 @@
 #define MAINWINDOW_H
 
 #include <QWidget>
+#include <QResizeEvent>
 #include "glsimulation.h"
 #include <memory>
 

@@ -7,7 +7,8 @@ World::World()
 World::~World()
 {
     _isPaintThreadRun.store(false, std::memory_order_relaxed);
-    _calculatingThread.join();
+    if (_calculatingThread.joinable())
+        _calculatingThread.join();
 }
 
 void World::StartSimulations()

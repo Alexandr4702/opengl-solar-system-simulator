@@ -2,7 +2,6 @@
 #define GLSIMULATION_H
 
 #include <QOpenGLWidget>
-#include <QtOpenGL>
 #include <QOpenGLFunctions>
 
 #include <QOpenGLFramebufferObject>
@@ -11,10 +10,14 @@
 #include <QOpenGLTexture>
 #include <QOpenGLBuffer>
 #include <QOpenGLVertexArrayObject>
+#include <QKeyEvent>
+#include <QMouseEvent>
 
 #include <string>
 #include <thread>
 #include <chrono>
+#include <atomic>
+#include <mutex>
 #include <unordered_map>
 
 #include "world.h"
@@ -29,13 +32,13 @@ class GlSimulation : public QOpenGLWidget, public QOpenGLFunctions
 {
     Q_OBJECT
 public:
-    GlSimulation(QWidget *parent);
-    ~GlSimulation();
+    explicit GlSimulation(QWidget *parent);
+    ~GlSimulation() override;
 
 protected:
-    void initializeGL();
-    void resizeGL(int width, int height);
-    void paintGL();
+    void initializeGL() override;
+    void resizeGL(int width, int height) override;
+    void paintGL() override;
     void paintThreadfoo();
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;

@@ -2,9 +2,10 @@
 #define BODY_H
 
 #include <QOpenGLShaderProgram>
-#include <QGLContext>
+#include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QOpenGLBuffer>
+#include <QOpenGLVertexArrayObject>
 #include <QOpenGLWidget>
 #include <QOpenGLTexture>
 #include <QImage>
@@ -71,7 +72,11 @@ public:
                }
                else
                {
-                    m_colorTexture = std::shared_ptr<QOpenGLTexture>(new QOpenGLTexture(m_raw_ColorTexture.mirrored()));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+                    m_colorTexture = std::make_shared<QOpenGLTexture>(m_raw_ColorTexture.flipped(Qt::Vertical));
+#else
+                    m_colorTexture = std::make_shared<QOpenGLTexture>(m_raw_ColorTexture.mirrored());
+#endif
                }
           }
 
@@ -86,7 +91,11 @@ public:
                }
                else
                {
-                    m_BumpTexture = std::shared_ptr<QOpenGLTexture>(new QOpenGLTexture(m_raw_BumpTexture.mirrored()));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+                    m_BumpTexture = std::make_shared<QOpenGLTexture>(m_raw_BumpTexture.flipped(Qt::Vertical));
+#else
+                    m_BumpTexture = std::make_shared<QOpenGLTexture>(m_raw_BumpTexture.mirrored());
+#endif
                }
           }
      }
@@ -189,11 +198,13 @@ public:
           Eigen::Vector3f normal;
      };
 
-     Mesh(QOpenGLContext *ctx_) : QOpenGLFunctions(ctx_), m_ctx(ctx_),
-                                  m_indexBuf(new QOpenGLBuffer(QOpenGLBuffer::IndexBuffer)),
-                                  m_arrayBuf(new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer))
-     {
-          m_arrayBuf->create();
+      Mesh(QOpenGLContext *ctx_) : QOpenGLFunctions(ctx_), m_ctx(ctx_),
+                                   m_indexBuf(new QOpenGLBuffer(QOpenGLBuffer::IndexBuffer)),
+                                   m_arrayBuf(new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer)),
+                                   m_vao(new QOpenGLVertexArrayObject)
+      {
+           m_vao->create();
+           m_arrayBuf->create();
           m_indexBuf->create();
 
           m_indexBuf->setUsagePattern(QOpenGLBuffer::StaticDraw);
@@ -205,8 +216,9 @@ public:
           m_vertices = std::move(oth.m_vertices);
           m_indices = std::move(oth.m_indices);
 
-          m_arrayBuf = std::move(oth.m_arrayBuf);
-          m_indexBuf = std::move(oth.m_indexBuf);
+           m_arrayBuf = std::move(oth.m_arrayBuf);
+           m_indexBuf = std::move(oth.m_indexBuf);
+           m_vao = std::move(oth.m_vao);
 
           m_mat = std::move(oth.m_mat);
 
@@ -219,8 +231,9 @@ public:
           m_vertices = std::move(oth.m_vertices);
           m_indices = std::move(oth.m_indices);
 
-          m_arrayBuf = std::move(oth.m_arrayBuf);
-          m_indexBuf = std::move(oth.m_indexBuf);
+           m_arrayBuf = std::move(oth.m_arrayBuf);
+           m_indexBuf = std::move(oth.m_indexBuf);
+           m_vao = std::move(oth.m_vao);
 
           m_mat = std::move(oth.m_mat);
 
@@ -230,15 +243,17 @@ public:
           return *this;
      }
 
-     Mesh(const Mesh &oth) : QOpenGLFunctions(oth.m_ctx),
-                             m_indexBuf(new QOpenGLBuffer(QOpenGLBuffer::IndexBuffer)),
-                             m_arrayBuf(new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer))
-     {
+      Mesh(const Mesh &oth) : QOpenGLFunctions(oth.m_ctx),
+                              m_indexBuf(new QOpenGLBuffer(QOpenGLBuffer::IndexBuffer)),
+                              m_arrayBuf(new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer)),
+                              m_vao(new QOpenGLVertexArrayObject)
+      {
           m_vertices = oth.m_vertices;
           m_indices = oth.m_indices;
           m_mat = oth.m_mat;
 
-          m_arrayBuf->create();
+           m_vao->create();
+           m_arrayBuf->create();
           m_indexBuf->create();
 
           m_indexBuf->setUsagePattern(QOpenGLBuffer::StaticDraw);
@@ -255,9 +270,12 @@ public:
 
      Mesh &operator=(const Mesh &oth)
      {
-          m_vertices = oth.m_vertices;
-          m_indices = oth.m_indices;
-          m_mat = oth.m_mat;
+           m_vertices = oth.m_vertices;
+           m_indices = oth.m_indices;
+           m_mat = oth.m_mat;
+
+           m_vao = std::make_shared<QOpenGLVertexArrayObject>();
+           m_vao->create();
 
           m_arrayBuf->create();
           m_indexBuf->create();
@@ -285,8 +303,9 @@ public:
      std::vector<VertexData> m_vertices;
      std::vector<uint32_t> m_indices;
 
-     std::shared_ptr<QOpenGLBuffer> m_arrayBuf;
-     std::shared_ptr<QOpenGLBuffer> m_indexBuf;
+      std::shared_ptr<QOpenGLBuffer> m_arrayBuf;
+      std::shared_ptr<QOpenGLBuffer> m_indexBuf;
+      std::shared_ptr<QOpenGLVertexArrayObject> m_vao;
 
      std::shared_ptr<Material> m_mat;
 

@@ -19,14 +19,18 @@ GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
         _PressedKey[Qt::Key_Q] = false;
         _PressedKey[Qt::Key_E] = false;
     }
-    grabKeyboard();
-    grabMouse();
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
 }
 
 GlSimulation::~GlSimulation()
 {
     _isPaintThreadRun.store(false, std::memory_order_relaxed);
-    _paintThreadHandle.join();
+    if (_paintThreadHandle.joinable())
+        _paintThreadHandle.join();
+
+    if (context())
+        makeCurrent();
 }
 
 void GlSimulation::initializeGL()
@@ -45,10 +49,10 @@ void GlSimulation::initializeGL()
                                  "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom",
                                  "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag");
 
-    if (!_shadowMapTechPtr->Init(size().width(), size().height()))
-        std::cerr << "blyatstcvo razvrat narkotiki \n";
-
     _shadowMapTechPtr->set_FarNear(_cam.getCamParametrs().near_plane, _cam.getCamParametrs().far_plane);
+
+    if (!_shadowMapTechPtr->Init(size().width(), size().height()))
+        std::cerr << "Unable to initialize point shadow mapping\n";
 
     float PlanetScaleFactor = 1.0 / 299792458.0 * 1e0;
     float DisctaneScaleFactor = 1.0 / 299792458.0 * 5e-2;
@@ -88,7 +92,7 @@ void GlSimulation::paintGL()
         body.draw(_shadowMapTechPtr->_shaderProgramTechMap, Body::RenderType::SHADOW);
     }
     // return;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
 
     //---Draw body
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -214,7 +218,7 @@ void GlSimulation::paintThreadfoo()
         // std::cout << translation.transpose() << " " << cam.getTranslation().transpose() << "\r\n";
         _cam.TranslateCam(translation);
 
-        update();
+        QMetaObject::invokeMethod(this, [this]() { update(); }, Qt::QueuedConnection);
         std::this_thread::sleep_for(15ms);
     }
 }
@@ -239,10 +243,11 @@ void GlSimulation::keyReleaseEvent(QKeyEvent *event)
 
 void GlSimulation::mouseMoveEvent(QMouseEvent *event)
 {
-    int key = event->buttons();
-    if ((key & Qt::RightButton) == Qt::RightButton)
+    const auto buttons = event->buttons();
+    if (buttons.testFlag(Qt::RightButton))
     {
-        Eigen::Vector2d vec(event->pos().x(), event->pos().y());
+        const QPointF position = event->position();
+        Eigen::Vector2d vec(position.x(), position.y());
         // vec.normalize();
         _cam.rotateCam(vec);
     }
@@ -251,10 +256,11 @@ void GlSimulation::mouseMoveEvent(QMouseEvent *event)
 void GlSimulation::mousePressEvent(QMouseEvent *event)
 {
 
-    int key = event->buttons();
-    if ((key & Qt::RightButton) == Qt::RightButton)
+    const auto buttons = event->buttons();
+    if (buttons.testFlag(Qt::RightButton))
     {
-        Eigen::Vector2d vec = Eigen::Vector2d(event->pos().x(), event->pos().y());
+        const QPointF position = event->position();
+        Eigen::Vector2d vec(position.x(), position.y());
         _cam.StartRotation(vec);
     }
 }
