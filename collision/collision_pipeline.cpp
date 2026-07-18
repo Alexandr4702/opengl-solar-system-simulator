@@ -18,7 +18,7 @@ CollisionPipeline::CollisionPipeline(
     if (!_meshCooker)
         _meshCooker = std::make_unique<AssimpMeshCooker>();
     if (!_detector)
-        _detector = std::make_unique<BoundingSphereCollisionDetector>();
+        _detector = std::make_unique<ConvexHullCollisionDetector>();
 }
 
 void CollisionPipeline::registerSurface(

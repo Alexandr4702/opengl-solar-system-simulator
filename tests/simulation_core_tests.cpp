@@ -48,7 +48,7 @@ public:
     int calls = 0;
 };
 
-class UnitSphereMeshCooker final : public collision::IMeshCooker
+class UnitBoxMeshCooker final : public collision::IMeshCooker
 {
 public:
     collision::CookedTriangleMeshPtr cook(
@@ -58,10 +58,14 @@ public:
         const double radius = description.localScale.cwiseAbs().maxCoeff();
         mesh->localBounds.minimum = Eigen::Vector3d::Constant(-radius);
         mesh->localBounds.maximum = Eigen::Vector3d::Constant(radius);
-        mesh->boundingRadius = radius;
-        mesh->vertices = {{-radius, 0.0, 0.0}, {radius, 0.0, 0.0},
-                          {0.0, radius, 0.0}};
-        mesh->triangles = {{0, 1, 2}};
+        mesh->boundingRadius = std::sqrt(3.0) * radius;
+        mesh->vertices = {{-radius, -radius, -radius}, {radius, -radius, -radius},
+                          {radius, radius, -radius}, {-radius, radius, -radius},
+                          {-radius, -radius, radius}, {radius, -radius, radius},
+                          {radius, radius, radius}, {-radius, radius, radius}};
+        mesh->triangles = {{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7},
+                           {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5},
+                           {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
         return mesh;
     }
 };
@@ -134,6 +138,36 @@ int main()
     }
 
     {
+        collision::AssimpMeshCooker cooker;
+        collision::CollisionSurfaceDescription surface;
+        surface.source = collision::ModelMeshSource{
+            std::filesystem::path(TEST_RESOURCE_DIR) / "models/Cube/Cube.obj", {}};
+        const auto cube = cooker.cook(surface);
+        collision::ConvexHullCollisionDetector detector;
+        detector.registerGeometry({1, cube, {}});
+        detector.registerGeometry({2, cube, {}});
+
+        SimulationBody first;
+        first.id = 1;
+        first.mass = 1.0;
+        first.state.postition = {-1.2, 0.0, 0.0};
+        SimulationBody second;
+        second.id = 2;
+        second.mass = 1.0;
+        second.state.postition = {1.2, 0.0, 0.0};
+        assert(cube->boundingRadius * 2.0 >
+               (second.state.postition - first.state.postition).norm());
+        assert(detector.detectOverlaps({first, second}, 0.1).empty());
+
+        first.state.postition.x() = -0.9;
+        second.state.postition.x() = 0.9;
+        const auto contacts = detector.detectOverlaps({first, second}, 0.1);
+        assert(contacts.size() == 1);
+        assert(contacts.front().separationDirection.x() > 0.9);
+        assert(contacts.front().contacts.front().penetrationDepth > 0.0);
+    }
+
+    {
         namespace pt = boost::property_tree;
         const std::filesystem::path settingsRoot =
             std::filesystem::path(TEST_RESOURCE_DIR) / "settings";
@@ -189,7 +223,7 @@ int main()
     }
 
     {
-        auto cooker = std::make_unique<UnitSphereMeshCooker>();
+        auto cooker = std::make_unique<UnitBoxMeshCooker>();
         auto detector =
             std::make_unique<collision::BoundingSphereCollisionDetector>();
         collision::CollisionPipeline pipeline(std::move(cooker),
@@ -248,7 +282,7 @@ int main()
         const BodyId secondId = collisionWorld.addBody(1.0, secondState);
 
         auto pipeline = std::make_unique<collision::CollisionPipeline>(
-            std::make_unique<UnitSphereMeshCooker>(),
+            std::make_unique<UnitBoxMeshCooker>(),
             std::make_unique<collision::BoundingSphereCollisionDetector>());
         collision::CollisionSurfaceDescription surface;
         surface.material.restitution = 1.0;

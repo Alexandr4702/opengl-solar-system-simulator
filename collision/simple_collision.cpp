@@ -75,6 +75,305 @@ std::pair<double, Eigen::Vector3d> sphereAt(
     return {mesh.boundingRadius,
             body.state.postition + body.state.orientation * localCenter};
 }
+
+struct SupportPoint
+{
+    Eigen::Vector3d minkowski = Eigen::Vector3d::Zero();
+    Eigen::Vector3d first = Eigen::Vector3d::Zero();
+    Eigen::Vector3d second = Eigen::Vector3d::Zero();
+};
+
+Eigen::Vector3d furthestPoint(const SimulationBody &body,
+                              const CookedTriangleMesh &mesh,
+                              const Eigen::Vector3d &worldDirection)
+{
+    const Eigen::Vector3d localDirection =
+        body.state.orientation.conjugate() * worldDirection;
+    const auto vertex = std::max_element(
+        mesh.vertices.begin(), mesh.vertices.end(),
+        [&localDirection](const Eigen::Vector3d &first,
+                          const Eigen::Vector3d &second) {
+            return first.dot(localDirection) < second.dot(localDirection);
+        });
+    return body.state.postition + body.state.orientation * *vertex;
+}
+
+SupportPoint support(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
+                     const SimulationBody &second, const CookedTriangleMesh &secondMesh,
+                     const Eigen::Vector3d &direction)
+{
+    SupportPoint result;
+    result.first = furthestPoint(first, firstMesh, direction);
+    result.second = furthestPoint(second, secondMesh, -direction);
+    result.minkowski = result.first - result.second;
+    return result;
+}
+
+Eigen::Vector3d perpendicularToward(const Eigen::Vector3d &edge,
+                                    const Eigen::Vector3d &toward)
+{
+    Eigen::Vector3d direction = edge.cross(toward).cross(edge);
+    if (direction.squaredNorm() > 1.0e-20)
+        return direction;
+    direction = edge.unitOrthogonal();
+    return direction.dot(toward) < 0.0 ? -direction : direction;
+}
+
+bool updateSimplex(std::vector<SupportPoint> &simplex, Eigen::Vector3d &direction)
+{
+    const SupportPoint a = simplex.back();
+    const Eigen::Vector3d ao = -a.minkowski;
+    if (simplex.size() == 2)
+    {
+        const SupportPoint b = simplex.front();
+        const Eigen::Vector3d ab = b.minkowski - a.minkowski;
+        if (ab.dot(ao) > 0.0)
+        {
+            simplex = {b, a};
+            direction = perpendicularToward(ab, ao);
+        }
+        else
+        {
+            simplex = {a};
+            direction = ao;
+        }
+        return false;
+    }
+
+    if (simplex.size() == 3)
+    {
+        const SupportPoint b = simplex[1];
+        const SupportPoint c = simplex[0];
+        const Eigen::Vector3d ab = b.minkowski - a.minkowski;
+        const Eigen::Vector3d ac = c.minkowski - a.minkowski;
+        const Eigen::Vector3d abc = ab.cross(ac);
+
+        if (abc.cross(ac).dot(ao) > 0.0)
+        {
+            if (ac.dot(ao) > 0.0)
+            {
+                simplex = {c, a};
+                direction = perpendicularToward(ac, ao);
+            }
+            else
+            {
+                simplex = {b, a};
+                direction = perpendicularToward(ab, ao);
+            }
+        }
+        else if (ab.cross(abc).dot(ao) > 0.0)
+        {
+            simplex = {b, a};
+            direction = perpendicularToward(ab, ao);
+        }
+        else if (abc.dot(ao) > 0.0)
+        {
+            simplex = {c, b, a};
+            direction = abc;
+        }
+        else
+        {
+            simplex = {b, c, a};
+            direction = -abc;
+        }
+        return false;
+    }
+
+    const SupportPoint b = simplex[2];
+    const SupportPoint c = simplex[1];
+    const SupportPoint d = simplex[0];
+    const auto outsideFace = [&ao, &simplex, &direction](
+                                 const SupportPoint &aPoint,
+                                 const SupportPoint &bPoint,
+                                 const SupportPoint &cPoint,
+                                 const SupportPoint &opposite) {
+        Eigen::Vector3d normal =
+            (bPoint.minkowski - aPoint.minkowski)
+                .cross(cPoint.minkowski - aPoint.minkowski);
+        SupportPoint faceB = bPoint;
+        SupportPoint faceC = cPoint;
+        if (normal.dot(opposite.minkowski - aPoint.minkowski) > 0.0)
+        {
+            normal = -normal;
+            std::swap(faceB, faceC);
+        }
+        if (normal.dot(ao) <= 0.0)
+            return false;
+        simplex = {faceC, faceB, aPoint};
+        direction = normal;
+        return true;
+    };
+
+    if (outsideFace(a, b, c, d) || outsideFace(a, c, d, b) ||
+        outsideFace(a, d, b, c))
+        return false;
+    return true;
+}
+
+bool gjk(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
+         const SimulationBody &second, const CookedTriangleMesh &secondMesh,
+         std::vector<SupportPoint> &simplex)
+{
+    Eigen::Vector3d direction = second.state.postition - first.state.postition;
+    if (direction.squaredNorm() <= 1.0e-20)
+        direction = Eigen::Vector3d::UnitX();
+    simplex = {support(first, firstMesh, second, secondMesh, direction)};
+    direction = -simplex.back().minkowski;
+
+    for (int iteration = 0; iteration < 48; ++iteration)
+    {
+        if (direction.squaredNorm() <= 1.0e-20)
+            return true;
+        SupportPoint point = support(first, firstMesh, second, secondMesh, direction);
+        if (point.minkowski.dot(direction) <= 1.0e-10)
+            return false;
+        simplex.push_back(point);
+        if (updateSimplex(simplex, direction))
+            return true;
+    }
+    return false;
+}
+
+struct EpaFace
+{
+    std::array<int, 3> indices{};
+    Eigen::Vector3d normal = Eigen::Vector3d::UnitX();
+    double distance = 0.0;
+};
+
+EpaFace makeFace(const std::vector<SupportPoint> &vertices, int first, int second,
+                 int third)
+{
+    EpaFace face{{first, second, third}};
+    const Eigen::Vector3d &a = vertices[first].minkowski;
+    Eigen::Vector3d normal =
+        (vertices[second].minkowski - a).cross(vertices[third].minkowski - a);
+    if (normal.squaredNorm() <= 1.0e-20)
+        return face;
+    normal.normalize();
+    double distance = normal.dot(a);
+    if (distance < 0.0)
+    {
+        std::swap(face.indices[1], face.indices[2]);
+        normal = -normal;
+        distance = -distance;
+    }
+    face.normal = normal;
+    face.distance = distance;
+    return face;
+}
+
+Eigen::Vector3d barycentric(const Eigen::Vector3d &point,
+                            const Eigen::Vector3d &a,
+                            const Eigen::Vector3d &b,
+                            const Eigen::Vector3d &c)
+{
+    const Eigen::Vector3d v0 = b - a;
+    const Eigen::Vector3d v1 = c - a;
+    const Eigen::Vector3d v2 = point - a;
+    const double d00 = v0.dot(v0);
+    const double d01 = v0.dot(v1);
+    const double d11 = v1.dot(v1);
+    const double d20 = v2.dot(v0);
+    const double d21 = v2.dot(v1);
+    const double denominator = d00 * d11 - d01 * d01;
+    if (std::abs(denominator) <= 1.0e-20)
+        return {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0};
+    const double secondWeight = (d11 * d20 - d01 * d21) / denominator;
+    const double thirdWeight = (d00 * d21 - d01 * d20) / denominator;
+    return {1.0 - secondWeight - thirdWeight, secondWeight, thirdWeight};
+}
+
+bool epa(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
+         const SimulationBody &second, const CookedTriangleMesh &secondMesh,
+         std::vector<SupportPoint> vertices, ContactPoint &contact)
+{
+    if (vertices.size() != 4)
+        return false;
+    std::vector<EpaFace> faces = {
+        makeFace(vertices, 0, 1, 2), makeFace(vertices, 0, 3, 1),
+        makeFace(vertices, 0, 2, 3), makeFace(vertices, 1, 3, 2)};
+
+    for (int iteration = 0; iteration < 64; ++iteration)
+    {
+        const auto closest = std::min_element(
+            faces.begin(), faces.end(),
+            [](const EpaFace &left, const EpaFace &right) {
+                return left.distance < right.distance;
+            });
+        if (closest == faces.end())
+            return false;
+        const EpaFace closestFace = *closest;
+        const SupportPoint next = support(
+            first, firstMesh, second, secondMesh, closestFace.normal);
+        const double supportDistance = next.minkowski.dot(closestFace.normal);
+        if (supportDistance - closestFace.distance <= 1.0e-6)
+        {
+            Eigen::Vector3d normal = closestFace.normal;
+            const Eigen::Vector3d centerDirection =
+                second.state.postition - first.state.postition;
+            if (normal.dot(centerDirection) < 0.0)
+                normal = -normal;
+            const Eigen::Vector3d projected =
+                closestFace.normal * closestFace.distance;
+            const SupportPoint &a = vertices[closestFace.indices[0]];
+            const SupportPoint &b = vertices[closestFace.indices[1]];
+            const SupportPoint &c = vertices[closestFace.indices[2]];
+            Eigen::Vector3d weights = barycentric(
+                projected, a.minkowski, b.minkowski, c.minkowski);
+            weights = weights.cwiseMax(0.0);
+            const double weightSum = weights.sum();
+            if (weightSum > 1.0e-12)
+                weights /= weightSum;
+            const Eigen::Vector3d firstPoint =
+                weights.x() * a.first + weights.y() * b.first + weights.z() * c.first;
+            const Eigen::Vector3d secondPoint =
+                weights.x() * a.second + weights.y() * b.second + weights.z() * c.second;
+            contact.worldNormal = normal;
+            contact.penetrationDepth = std::max(0.0, closestFace.distance);
+            contact.worldPosition = 0.5 * (firstPoint + secondPoint);
+            return true;
+        }
+
+        const int newIndex = static_cast<int>(vertices.size());
+        vertices.push_back(next);
+        std::vector<std::pair<int, int>> boundary;
+        const auto addBoundary = [&boundary](int firstIndex, int secondIndex) {
+            const auto reverse = std::find(boundary.begin(), boundary.end(),
+                                           std::pair<int, int>{secondIndex, firstIndex});
+            if (reverse != boundary.end())
+                boundary.erase(reverse);
+            else
+                boundary.emplace_back(firstIndex, secondIndex);
+        };
+        faces.erase(
+            std::remove_if(faces.begin(), faces.end(),
+                           [&vertices, &next, &addBoundary](const EpaFace &face) {
+                               const Eigen::Vector3d &facePoint =
+                                   vertices[face.indices[0]].minkowski;
+                               if (face.normal.dot(next.minkowski - facePoint) <= 1.0e-8)
+                                   return false;
+                               addBoundary(face.indices[0], face.indices[1]);
+                               addBoundary(face.indices[1], face.indices[2]);
+                               addBoundary(face.indices[2], face.indices[0]);
+                               return true;
+                           }),
+            faces.end());
+        for (const auto &[edgeFirst, edgeSecond] : boundary)
+            faces.push_back(makeFace(vertices, edgeFirst, edgeSecond, newIndex));
+    }
+    return false;
+}
+
+bool convexContact(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
+                   const SimulationBody &second, const CookedTriangleMesh &secondMesh,
+                   ContactPoint &contact)
+{
+    std::vector<SupportPoint> simplex;
+    if (!gjk(first, firstMesh, second, secondMesh, simplex))
+        return false;
+    return epa(first, firstMesh, second, secondMesh, std::move(simplex), contact);
+}
 } // namespace
 
 CookedTriangleMeshPtr AssimpMeshCooker::cook(
@@ -190,7 +489,7 @@ std::vector<PotentialPair> SweepAndPruneBroadPhase::computePotentialPairs() cons
     return pairs;
 }
 
-BoundingSphereCollisionDetector::BoundingSphereCollisionDetector(
+ConvexHullCollisionDetector::ConvexHullCollisionDetector(
     std::unique_ptr<IBroadPhase> broadPhase)
     : _broadPhase(std::move(broadPhase))
 {
@@ -198,7 +497,7 @@ BoundingSphereCollisionDetector::BoundingSphereCollisionDetector(
         _broadPhase = std::make_unique<SweepAndPruneBroadPhase>();
 }
 
-void BoundingSphereCollisionDetector::registerGeometry(
+void ConvexHullCollisionDetector::registerGeometry(
     CollisionBodyGeometry geometry)
 {
     if (geometry.bodyId == 0 || !geometry.mesh ||
@@ -211,13 +510,13 @@ void BoundingSphereCollisionDetector::registerGeometry(
         throw std::logic_error("Collision geometry is already registered");
 }
 
-void BoundingSphereCollisionDetector::unregisterBody(BodyId bodyId)
+void ConvexHullCollisionDetector::unregisterBody(BodyId bodyId)
 {
     _geometry.erase(bodyId);
     _broadPhase->remove(bodyId);
 }
 
-std::vector<OverlapRegion> BoundingSphereCollisionDetector::detectOverlaps(
+std::vector<OverlapRegion> ConvexHullCollisionDetector::detectOverlaps(
     const std::vector<SimulationBody> &bodies, double stepDt)
 {
     std::unordered_map<BodyId, const SimulationBody *> bodyById;
@@ -249,63 +548,78 @@ std::vector<OverlapRegion> BoundingSphereCollisionDetector::detectOverlaps(
         const SimulationBody &second = *bodyById.at(pair.second);
         const RegisteredGeometry &firstGeometry = _geometry.at(pair.first);
         const RegisteredGeometry &secondGeometry = _geometry.at(pair.second);
-        const auto [firstRadius, firstCenter] = sphereAt(first, *firstGeometry.mesh);
-        const auto [secondRadius, secondCenter] = sphereAt(second, *secondGeometry.mesh);
+        const double firstRadius = firstGeometry.mesh->boundingRadius;
+        const double secondRadius = secondGeometry.mesh->boundingRadius;
 
-        const double combinedRadius = firstRadius + secondRadius;
-        const Eigen::Vector3d relativePosition = secondCenter - firstCenter;
         const Eigen::Vector3d relativeVelocity =
             second.state.velocity - first.state.velocity;
-        const double distance = relativePosition.norm();
-        double contactTime = 0.0;
-        double penetration = combinedRadius - distance;
-
-        if (penetration < 0.0)
-        {
-            const double velocitySquared = relativeVelocity.squaredNorm();
-            const double positionVelocity = relativePosition.dot(relativeVelocity);
-            const double discriminant =
-                positionVelocity * positionVelocity -
-                velocitySquared *
-                    (relativePosition.squaredNorm() - combinedRadius * combinedRadius);
-            if (velocitySquared <= 1.0e-18 || positionVelocity >= 0.0 ||
-                discriminant < 0.0)
-                continue;
-            contactTime =
-                (-positionVelocity - std::sqrt(discriminant)) / velocitySquared;
-            if (contactTime < 0.0 || contactTime > stepDt)
-                continue;
-            penetration = 0.0;
-        }
-
-        const Eigen::Vector3d firstAtContact =
-            firstCenter + first.state.velocity * contactTime;
-        const Eigen::Vector3d secondAtContact =
-            secondCenter + second.state.velocity * contactTime;
-        Eigen::Vector3d normal = secondAtContact - firstAtContact;
-        if (normal.squaredNorm() <= 1.0e-18)
-        {
-            if (relativeVelocity.squaredNorm() > 1.0e-18)
-                normal = -relativeVelocity.normalized();
-            else
-                normal = Eigen::Vector3d::UnitX();
-        }
-        else
-            normal.normalize();
-
         ContactPoint contact;
         contact.firstBody = pair.first;
         contact.secondBody = pair.second;
-        contact.worldNormal = normal;
-        contact.penetrationDepth = std::max(0.0, penetration);
-        contact.worldPosition =
-            firstAtContact + normal * (firstRadius - 0.5 * contact.penetrationDepth);
+
+        SimulationBody firstAtContact = first;
+        SimulationBody secondAtContact = second;
+        bool foundContact = convexContact(firstAtContact, *firstGeometry.mesh,
+                                          secondAtContact, *secondGeometry.mesh,
+                                          contact);
+        if (!foundContact)
+        {
+            const double relativeTravel = relativeVelocity.norm() * stepDt;
+            const double samplingLength =
+                0.25 * std::max(1.0e-6, std::min(firstRadius, secondRadius));
+            const int sampleCount = std::clamp(
+                static_cast<int>(std::ceil(relativeTravel / samplingLength)), 1, 64);
+            double previousTime = 0.0;
+            for (int sample = 1; sample <= sampleCount; ++sample)
+            {
+                const double sampleTime =
+                    stepDt * static_cast<double>(sample) /
+                    static_cast<double>(sampleCount);
+                firstAtContact.state.postition =
+                    first.state.postition + first.state.velocity * sampleTime;
+                secondAtContact.state.postition =
+                    second.state.postition + second.state.velocity * sampleTime;
+                if (!convexContact(firstAtContact, *firstGeometry.mesh,
+                                   secondAtContact, *secondGeometry.mesh, contact))
+                {
+                    previousTime = sampleTime;
+                    continue;
+                }
+
+                double lower = previousTime;
+                double upper = sampleTime;
+                for (int refinement = 0; refinement < 10; ++refinement)
+                {
+                    const double middle = 0.5 * (lower + upper);
+                    SimulationBody firstMiddle = first;
+                    SimulationBody secondMiddle = second;
+                    firstMiddle.state.postition += first.state.velocity * middle;
+                    secondMiddle.state.postition += second.state.velocity * middle;
+                    ContactPoint middleContact;
+                    if (convexContact(firstMiddle, *firstGeometry.mesh,
+                                      secondMiddle, *secondGeometry.mesh,
+                                      middleContact))
+                    {
+                        upper = middle;
+                        contact = middleContact;
+                        firstAtContact = std::move(firstMiddle);
+                        secondAtContact = std::move(secondMiddle);
+                    }
+                    else
+                        lower = middle;
+                }
+                foundContact = true;
+                break;
+            }
+        }
+        if (!foundContact)
+            continue;
 
         OverlapRegion overlap;
         overlap.firstBody = pair.first;
         overlap.secondBody = pair.second;
         overlap.centroid = contact.worldPosition;
-        overlap.separationDirection = normal;
+        overlap.separationDirection = contact.worldNormal;
         overlap.volume = 0.0;
         overlap.contacts.push_back(contact);
         overlapsFound.push_back(std::move(overlap));

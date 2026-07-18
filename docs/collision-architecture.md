@@ -1,8 +1,8 @@
 # Collision architecture
 
 The collision pipeline is operational. It cooks CPU collision geometry from
-Assimp model meshes, uses sweep-and-prune over swept AABBs, detects continuous
-bounding-sphere contacts, and converts contacts into restitution/friction
+Assimp model meshes, uses sweep-and-prune over swept AABBs, confirms contacts
+with GJK/EPA over convex hulls, and converts contacts into restitution/friction
 impulses that are returned to `World` as equal and opposite forces.
 
 ## Simulation boundary
@@ -25,9 +25,9 @@ The built-in pipeline contains independent stages:
 
 1. Build/update broad-phase proxies from conservative world-space AABBs.
 2. Produce potentially overlapping `BodyId` pairs.
-3. Run bounding-sphere narrow-phase tests using cooked mesh bounds.
-4. Solve swept-sphere time of impact for fast-moving bodies.
-5. Build a stable contact point and normal.
+3. Run GJK against the convex hull implied by each cooked mesh's vertices.
+4. Use EPA to obtain penetration depth, contact witnesses, and the separating normal.
+5. Sample and refine the swept interval for fast-moving candidate pairs.
 6. Convert penetration and relative velocity into equal/opposite impulses.
 7. Return forces to `World`; only the integrator changes body state.
 
@@ -42,7 +42,7 @@ The operational data path is:
 ```text
 Body JSON -> CollisionSurfaceDescription -> AssimpMeshCooker
           -> CookedTriangleMesh -> SweepAndPruneBroadPhase
-          -> BoundingSphereCollisionDetector -> OverlapRegion
+          -> ConvexHullCollisionDetector (GJK/EPA) -> OverlapRegion
           -> restitution/friction impulse solver -> World
 ```
 
@@ -90,18 +90,21 @@ All sources must be cooked into the same watertight triangle representation. A
 planar height map needs side walls and a bottom; a spherical map needs seam and
 pole welding. `IMeshCooker` owns those future operations and manifold validation.
 
-The current narrow phase uses each cooked mesh's conservative bounding sphere.
-This is fast, rotation invariant, and prevents tunnelling, but it deliberately
-does not reproduce concave cavities or thin appendages. A future triangle/BVH or
-convex-decomposition detector can replace it through `ICollisionDetector`
-without changing `World`, configuration parsing, or the impulse solver.
+The current narrow phase treats all cooked vertices as an implicit convex hull.
+GJK confirms intersection and EPA returns the minimum-translation normal,
+penetration depth, and interpolated witness points. Conservative bounding
+spheres are used only to construct broad-phase bounds; they never produce a
+contact response. Concave objects should use convex decomposition or a future
+triangle/BVH detector, which can replace this implementation through
+`ICollisionDetector` without changing `World` or the impulse solver.
 
 ## Continuous collision detection
 
-At high time scales, broad-phase proxies cover the swept interval and the narrow
-phase solves the quadratic swept-sphere time of impact. The resulting impulse is
-applied over the current integration step. Exact triangle CCD and split-step
-integration remain future refinements.
+At high time scales, broad-phase proxies cover the swept interval. Candidate
+pairs are sampled according to relative travel, and the first intersecting
+interval is refined before EPA creates the contact. Sampling is capped to keep
+cost bounded; exact conservative advancement and split-step integration remain
+future refinements.
 
 ## Proposed configuration
 

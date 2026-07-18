@@ -29,10 +29,10 @@ private:
     std::vector<BroadPhaseProxy> _proxies;
 };
 
-class BoundingSphereCollisionDetector final : public ICollisionDetector
+class ConvexHullCollisionDetector final : public ICollisionDetector
 {
 public:
-    explicit BoundingSphereCollisionDetector(
+    explicit ConvexHullCollisionDetector(
         std::unique_ptr<IBroadPhase> broadPhase = {});
 
     void registerGeometry(CollisionBodyGeometry geometry) override;
@@ -50,6 +50,10 @@ private:
     std::unique_ptr<IBroadPhase> _broadPhase;
     std::unordered_map<BodyId, RegisteredGeometry> _geometry;
 };
+
+// Kept as a source-compatible name for callers created before the narrow
+// phase switched from bounding spheres to convex hulls.
+using BoundingSphereCollisionDetector = ConvexHullCollisionDetector;
 } // namespace collision
 
 #endif // SIMPLE_COLLISION_H
