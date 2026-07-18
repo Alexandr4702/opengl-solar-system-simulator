@@ -48,9 +48,7 @@ public:
 
     void BindForReading(GLenum TextureUnit);
 
-    void resize(int WindowWidth, int WindowHeight)
-    {
-    }
+    bool resize(int WindowWidth, int WindowHeight);
 
 private:
     GLuint m_depthMapFBO;
@@ -226,6 +224,11 @@ public:
         // _sidesMatrixes[1] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3( 0.0f,  0.0f,  1.0f), glm::vec3(0.0f, -1.0f,  0.0f));
         // _sidesMatrixes[0] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3( 0.0f,  0.0f, -1.0f), glm::vec3(0.0f, -1.0f,  0.0f));
 
+        const unsigned int shadowMapSize = std::max(Width, Height);
+        if (shadowMapSize == _width && shadowMapSize == _height)
+            return;
+        _width = shadowMapSize;
+        _height = shadowMapSize;
         _shadowMapFBO->resize(_width, _height);
     }
     QOpenGLShaderProgram _shaderProgramTechMap;
@@ -243,6 +246,14 @@ public:
 
     uint _width = 1024;
     uint _height = 1024;
+
+    void setLightPosition(const glm::vec3 &position)
+    {
+        if (glm::length(position - _lightPos) < 1.0e-6f)
+            return;
+        _lightPos = position;
+        updateProjectionMatrices();
+    }
 
 private:
     void updateProjectionMatrices()

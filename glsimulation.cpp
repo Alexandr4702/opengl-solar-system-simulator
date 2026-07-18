@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
+
+#include <QCoreApplication>
 
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
@@ -10,7 +13,22 @@ namespace po = boost::program_options;
 GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
 {
     _world = std::make_shared<World>();
-    readSettings("../resources/settings/Settings.json");
+    _resourceRoot = std::filesystem::path(QCoreApplication::applicationDirPath().toStdString()) /
+                    "resources";
+    try
+    {
+        readSettings((_resourceRoot / "settings/Settings.json").string());
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "Using built-in settings: " << error.what() << '\n';
+        _cam.setTranslationCam(_initialCameraPosition);
+        setTimeScale(_initialScales.time);
+        setDistanceScale(_initialScales.orbitalDistance);
+        setBodyScale(_initialScales.body);
+        setSunScale(_initialScales.sun);
+        setSmallObjectScale(_initialScales.smallObject);
+    }
     {
         std::scoped_lock(_pressedKeyMutex);
         _PressedKey[Qt::Key_W] = false;
@@ -91,9 +109,9 @@ void GlSimulation::resetCamera()
 
 double GlSimulation::renderScaleFor(const Body &body) const
 {
-    if (body.getName() == "Sun")
+    if (body.getRole() == Body::Role::Star)
         return _sunScale;
-    if (body.getName() == "Cubesat6u")
+    if (body.getRole() == Body::Role::Spacecraft)
         return _smallObjectScale;
     return _bodyScale;
 }
@@ -114,26 +132,45 @@ void GlSimulation::initializeGL()
 
     _shadowMapTechPtr = std::make_unique<PointShadowMapTech>(context());
 
-    createShaderProgramFromFiles(_shaderProgrammBody,
-                                 "../resources/shaders/Body/vertex_shader.vert",
-                                 "../resources/shaders/Body/fragment_shader.frag");
-    createShaderProgramFromFiles(_shadowMapTechPtr->_shaderProgramTechMap,
-                                 "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert",
-                                 "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom",
-                                 "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag");
+    const bool bodyShaderReady = createShaderProgramFromFiles(
+        _shaderProgrammBody,
+        (_resourceRoot / "shaders/Body/vertex_shader.vert").string(),
+        (_resourceRoot / "shaders/Body/fragment_shader.frag").string());
+    const bool shadowShaderReady = createShaderProgramFromFiles(
+        _shadowMapTechPtr->_shaderProgramTechMap,
+        (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert").string(),
+        (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom").string(),
+        (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag").string());
+    if (!bodyShaderReady || !shadowShaderReady)
+    {
+        std::cerr << "Renderer initialization stopped because a shader failed\n";
+        return;
+    }
 
     _shadowMapTechPtr->set_FarNear(0.01f, shadowFarPlane());
 
     if (!_shadowMapTechPtr->Init(size().width(), size().height()))
+    {
         std::cerr << "Unable to initialize point shadow mapping\n";
+        return;
+    }
 
-    readBodiesFromJson("../resources/settings/BodiesList.json");
+    try
+    {
+        readBodiesFromJson((_resourceRoot / "settings/BodiesList.json").string());
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "Unable to initialize scene: " << error.what() << '\n';
+        return;
+    }
 
     glClearDepth(1.f);
     glClearColor(0.0f, 0.0f, 0.0f, 0.f);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
 
+    _rendererReady = true;
     _world->StartSimulations();
     _paintThreadHandle = std::thread(&GlSimulation::paintThreadfoo, this);
 }
@@ -141,13 +178,22 @@ void GlSimulation::initializeGL()
 void GlSimulation::paintGL()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (!_rendererReady)
+        return;
+    const auto snapshot = _world->snapshot();
+    const std::size_t bodyCount = std::min(_renderBodies.size(), snapshot->size());
+    Eigen::Vector3f lightPosition = Eigen::Vector3f::Zero();
 
-    for (const auto &body : _world->_bodies)
+    for (std::size_t index = 0; index < bodyCount; ++index)
     {
-        if (body.getName() != "Sun")
+        if ((*snapshot)[index].id != _renderBodyIds[index])
+            continue;
+        Body &body = _renderBodies[index];
+        if (body.getRole() != Body::Role::Star)
             continue;
 
-        const Eigen::Vector3d followPosition = body.getBodyPosition() * _distanceScale;
+        const Eigen::Vector3d followPosition = (*snapshot)[index].state.postition * _distanceScale;
+        lightPosition = followPosition.cast<float>();
         if (_hasFollowPosition)
             _cam.TranslateCam(_lastFollowPosition - followPosition);
 
@@ -163,18 +209,24 @@ void GlSimulation::paintGL()
 
     Eigen::Affine3f LightTransform;
     LightTransform.setIdentity();
-    LightTransform.translate(Eigen::Vector3f::Zero());
+    LightTransform.translate(lightPosition);
     Eigen::Matrix4f lightMatrix = LightTransform.matrix();
 
     //--- Creating shadow map
     const float currentShadowFarPlane = shadowFarPlane();
+    _shadowMapTechPtr->setLightPosition(
+        glm::vec3(lightPosition.x(), lightPosition.y(), lightPosition.z()));
     _shadowMapTechPtr->set_FarNear(0.01f, currentShadowFarPlane);
     _shadowMapTechPtr->prepeBeforeGeneratingShadowMap();
     _shadowMapTechPtr->setMatrixes(lightMatrix, projectMat);
 
-    for (auto &body : _world->_bodies)
+    for (std::size_t index = 0; index < bodyCount; ++index)
     {
-        body.draw(_shadowMapTechPtr->_shaderProgramTechMap, Body::RenderType::SHADOW,
+        if ((*snapshot)[index].id != _renderBodyIds[index])
+            continue;
+        Body &body = _renderBodies[index];
+        body.draw(_shadowMapTechPtr->_shaderProgramTechMap, (*snapshot)[index].state,
+                  Body::RenderType::SHADOW,
                   _distanceScale, renderScaleFor(body));
     }
     // return;
@@ -199,6 +251,10 @@ void GlSimulation::paintGL()
     {
         glUniform1f(far_planeLocaction_BodyShader, _cam.getCamParametrs().far_plane);
     }
+
+    const int lightPositionLocation = _shaderProgrammBody.uniformLocation("LightPosition");
+    if (lightPositionLocation >= 0)
+        glUniform3fv(lightPositionLocation, 1, lightPosition.data());
 
     int shadowFarPlaneLocation = _shaderProgrammBody.uniformLocation("shadowFarPlane");
     if (shadowFarPlaneLocation >= 0)
@@ -234,9 +290,12 @@ void GlSimulation::paintGL()
         glUniform3fv(camMatrixLocaction, 1, camPos.data());
     }
 
-    for (auto &body : _world->_bodies)
+    for (std::size_t index = 0; index < bodyCount; ++index)
     {
-        body.draw(_shaderProgrammBody, Body::RenderType::NORMAL,
+        if ((*snapshot)[index].id != _renderBodyIds[index])
+            continue;
+        Body &body = _renderBodies[index];
+        body.draw(_shaderProgrammBody, (*snapshot)[index].state, Body::RenderType::NORMAL,
                   _distanceScale, renderScaleFor(body));
     }
 }
@@ -356,83 +415,87 @@ void GlSimulation::mouseReleaseEvent(QMouseEvent *event)
 
 bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProgramm_, std::string vertesShaderPath, std::string fragmentShaderPath)
 {
-    using namespace std;
-
-    QOpenGLShaderProgram ret;
-
     QOpenGLShader vertexShader(QOpenGLShader::Vertex);
     QOpenGLShader fragmentShader(QOpenGLShader::Fragment);
 
     if (!vertexShader.compileSourceFile(vertesShaderPath.c_str()))
     {
-        cout << vertexShader.log().toStdString() << " asd\n";
+        std::cerr << vertexShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!fragmentShader.compileSourceFile(fragmentShaderPath.c_str()))
     {
-        cout << fragmentShader.log().toStdString() << " asd\n";
+        std::cerr << fragmentShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&vertexShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&fragmentShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.link())
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
     return true;
 }
 
 bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProgramm_, std::string vertesShaderPath, std::string geometryShaderPath, std::string fragmentShaderPath)
 {
-    using namespace std;
-
-    QOpenGLShaderProgram ret;
-
     QOpenGLShader vertexShader(QOpenGLShader::Vertex);
     QOpenGLShader geometryShader(QOpenGLShader::Geometry);
     QOpenGLShader fragmentShader(QOpenGLShader::Fragment);
 
     if (!vertexShader.compileSourceFile(vertesShaderPath.c_str()))
     {
-        cout << vertexShader.log().toStdString() << " asd\n";
+        std::cerr << vertexShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!geometryShader.compileSourceFile(geometryShaderPath.c_str()))
     {
-        cout << geometryShader.log().toStdString() << " asd\n";
+        std::cerr << geometryShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!fragmentShader.compileSourceFile(fragmentShaderPath.c_str()))
     {
-        cout << fragmentShader.log().toStdString() << " asd\n";
+        std::cerr << fragmentShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&vertexShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&geometryShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&fragmentShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.link())
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
     return true;
 }
@@ -466,12 +529,16 @@ void GlSimulation::readBodiesFromJson(std::string jsonName)
         auto nameIt = elem.find("name");
         auto jsonPathIt = elem.find("jsonPath");
 
-        if (
-            nameIt == elem.not_found() || jsonPathIt == elem.not_found())
-            throw;
+        if (nameIt == elem.not_found() || jsonPathIt == elem.not_found())
+            throw std::runtime_error("Body list entry is missing name or jsonPath");
 
-        Body newElement(context(), jsonPathIt->second.data(), nameIt->second.data());
-        _world->_bodies.emplace_back(std::move(newElement));
+        const std::filesystem::path bodyPath =
+            (std::filesystem::path(jsonName).parent_path() / jsonPathIt->second.data()).lexically_normal();
+        Body newElement(context(), bodyPath.string(), nameIt->second.data());
+        const BodyId bodyId = _world->addBody(
+            newElement.getMass(), newElement.getBodyKinematicParametrs());
+        _renderBodies.emplace_back(std::move(newElement));
+        _renderBodyIds.push_back(bodyId);
     }
 }
 
@@ -547,7 +614,8 @@ void GlSimulation::readSettings(std::string jsonName)
 void GlSimulation::resizeGL(int width, int height)
 {
     _cam.setAspectRatio(static_cast<float>(width) / static_cast<float>(height));
-    _shadowMapTechPtr->resize(width, height);
+    if (_rendererReady && _shadowMapTechPtr)
+        _shadowMapTechPtr->resize(width, height);
     glViewport(0, 0, GLint(width), GLint(height));
 
     // std::cerr << "Resize. " << size().width() << " " << size().height() << "\n";

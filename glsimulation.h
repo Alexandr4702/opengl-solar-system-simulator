@@ -19,8 +19,10 @@
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
+#include <filesystem>
 
 #include "world.h"
+#include "body.h"
 #include "camera.h"
 #include "ShadowMapTech.h"
 
@@ -73,8 +75,12 @@ private:
     QOpenGLShaderProgram _shaderProgrammBody;
 
     std::unique_ptr<PointShadowMapTech> _shadowMapTechPtr;
+    bool _rendererReady = false;
 
     std::shared_ptr<World> _world;
+    std::vector<Body> _renderBodies;
+    std::vector<BodyId> _renderBodyIds;
+    std::filesystem::path _resourceRoot;
     Camera _cam;
     Eigen::Vector3d _initialCameraPosition = {0.0, 0.0, 160.0};
     Eigen::Quaterniond _initialCameraRotation = Eigen::Quaterniond::Identity();

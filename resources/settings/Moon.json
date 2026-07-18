@@ -4,11 +4,12 @@
     "quaternion": [1.0, 0, 0, 0],
     "angularVelocity": [0, 0.000159661318, 0],
     "mass": 0.0122936271390777,
+    "role": "naturalSatellite",
     "shaderName": "SomeShader",
     "scale": [0.2727, 0.2727, 0.2727],
     "type": "Planet",
     "castsShadows": 1,
-    "modelPath": "../resources/models/Moon/Moon.obj",
+    "modelPath": "../models/Moon/Moon.obj",
     "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0 ,0, 1]]
 }
 

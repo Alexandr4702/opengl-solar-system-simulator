@@ -1,6 +1,7 @@
 #include "body.h"
 
 #include <iostream>
+#include <stdexcept>
 
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
@@ -37,23 +38,39 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     auto visualScaleIt = SettingsTree.find("visualScale");
     auto castsShadowsIt = SettingsTree.find("castsShadows");
     auto modelPathIt = SettingsTree.find("modelPath");
+    auto roleIt = SettingsTree.find("role");
 
-    try
-    {
-        if (positionIt == SettingsTree.not_found() || velocityIt == SettingsTree.not_found() || quaternionIt == SettingsTree.not_found() || angularVelocityIt == SettingsTree.not_found() || massIt == SettingsTree.not_found() || scaleIt == SettingsTree.not_found() || castsShadowsIt == SettingsTree.not_found() || modelPathIt == SettingsTree.not_found())
-            throw 1;
-    }
-    catch (int)
-    {
-        std::cout << "what pos " << (positionIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what vel " << (velocityIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what quat " << (quaternionIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what angularVel " << (angularVelocityIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what mass " << (massIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what scale " << (scaleIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what castsShadows " << (castsShadowsIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what modelPath " << (modelPathIt == SettingsTree.not_found()) << "\n";
-    }
+    if (positionIt == SettingsTree.not_found() || velocityIt == SettingsTree.not_found() ||
+        quaternionIt == SettingsTree.not_found() || angularVelocityIt == SettingsTree.not_found() ||
+        massIt == SettingsTree.not_found() || scaleIt == SettingsTree.not_found() ||
+        castsShadowsIt == SettingsTree.not_found() || modelPathIt == SettingsTree.not_found() ||
+        roleIt == SettingsTree.not_found())
+        throw std::runtime_error("Body configuration is missing required fields: " + filename);
+
+    const std::string roleName = roleIt->second.get_value<std::string>();
+    if (roleName == "star")
+        role = Role::Star;
+    else if (roleName == "planet")
+        role = Role::Planet;
+    else if (roleName == "naturalSatellite")
+        role = Role::NaturalSatellite;
+    else if (roleName == "spacecraft")
+        role = Role::Spacecraft;
+    else
+        throw std::runtime_error("Unknown body role '" + roleName + "' in " + filename);
+
+    const auto requireArraySize = [&filename](const pt::ptree &values, std::size_t expected,
+                                               const char *field) {
+        if (values.size() != expected)
+            throw std::runtime_error("Invalid " + std::string(field) + " in " + filename);
+    };
+    requireArraySize(positionIt->second, 3, "position");
+    requireArraySize(velocityIt->second, 3, "velocity");
+    requireArraySize(quaternionIt->second, 4, "quaternion");
+    requireArraySize(angularVelocityIt->second, 3, "angularVelocity");
+    requireArraySize(scaleIt->second, 3, "scale");
+    if (visualScaleIt != SettingsTree.not_found())
+        requireArraySize(visualScaleIt->second, 3, "visualScale");
 
     m_KinematicParametrs.postition[0] = std::next(positionIt->second.begin(), 0)->second.get_value<double>();
     m_KinematicParametrs.postition[1] = std::next(positionIt->second.begin(), 1)->second.get_value<double>();
@@ -72,9 +89,11 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     m_KinematicParametrs.angularVelocity[1] = std::next(angularVelocityIt->second.begin(), 1)->second.get_value<double>();
     m_KinematicParametrs.angularVelocity[2] = std::next(angularVelocityIt->second.begin(), 2)->second.get_value<double>();
 
-    scale[0] = std::next(scaleIt->second.begin(), 0)->second.get_value<double>();
-    scale[1] = std::next(scaleIt->second.begin(), 1)->second.get_value<double>();
-    scale[2] = std::next(scaleIt->second.begin(), 2)->second.get_value<double>();
+    Eigen::Vector3d physicalScale;
+    physicalScale[0] = std::next(scaleIt->second.begin(), 0)->second.get_value<double>();
+    physicalScale[1] = std::next(scaleIt->second.begin(), 1)->second.get_value<double>();
+    physicalScale[2] = std::next(scaleIt->second.begin(), 2)->second.get_value<double>();
+    scale = physicalScale;
 
     if (visualScaleIt != SettingsTree.not_found())
     {
@@ -87,10 +106,15 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
 
     m_castsShadows = castsShadowsIt->second.get_value<int>();
 
-    ImportModel(modelPathIt->second.data());
+    const std::filesystem::path bodyConfigPath(filename);
+    const std::filesystem::path modelPath =
+        (bodyConfigPath.parent_path() / modelPathIt->second.data()).lexically_normal();
+
+    if (!ImportModel(modelPath.string()))
+        throw std::runtime_error("Unable to import model: " + modelPath.string());
 }
 
-Body::Body(Body &&body)
+Body::Body(Body &&body) noexcept
 {
     mass = body.mass;
     m_J = std::move(body.m_J);
@@ -98,13 +122,14 @@ Body::Body(Body &&body)
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
     m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
+    role = body.role;
     name = std::move(body.name);
 
     ctx = body.ctx;
     body.ctx = nullptr;
 }
 
-Body &Body::operator=(Body &&body)
+Body &Body::operator=(Body &&body) noexcept
 {
     mass = body.mass;
     m_J = std::move(body.m_J);
@@ -112,36 +137,11 @@ Body &Body::operator=(Body &&body)
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
     m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
+    role = body.role;
     name = std::move(body.name);
 
     ctx = body.ctx;
     body.ctx = nullptr;
-    return *this;
-}
-
-Body::Body(const Body &body) : m_meshes(body.m_meshes)
-{
-    mass = body.mass;
-    m_J = body.m_J;
-    scale = (body.scale);
-    m_KinematicParametrs = body.m_KinematicParametrs;
-    m_castsShadows = body.m_castsShadows;
-    name = body.name;
-
-    ctx = body.ctx;
-}
-
-Body &Body::operator=(const Body &body)
-{
-    mass = body.mass;
-    m_J = body.m_J;
-    scale = (body.scale);
-    m_KinematicParametrs = body.m_KinematicParametrs;
-    m_meshes = body.m_meshes;
-    m_castsShadows = body.m_castsShadows;
-    name = body.name;
-
-    ctx = body.ctx;
     return *this;
 }
 
@@ -151,13 +151,19 @@ Body::~Body()
 
 void Body::draw(QOpenGLShaderProgram &program, RenderType type, double distanceScale, double bodyScale)
 {
+    draw(program, getBodyKinematicParametrs(), type, distanceScale, bodyScale);
+}
+
+void Body::draw(QOpenGLShaderProgram &program, const BodyKinematicParametrs &state,
+                RenderType type, double distanceScale, double bodyScale)
+{
     if (!m_castsShadows && type == RenderType::SHADOW)
         return;
 
     if (type == RenderType::NORMAL)
-        program.setUniformValue("isLightSource", name == "Sun");
+        program.setUniformValue("isLightSource", role == Role::Star);
 
-    Eigen::Matrix4f m_matrix = getBodyMatrix(distanceScale, bodyScale).transpose();
+    Eigen::Matrix4f m_matrix = getBodyMatrix(state, distanceScale, bodyScale).transpose();
     QMatrix4x4 m_matrixQt(m_matrix.data());
     program.setUniformValue("world_matrix", m_matrixQt);
 
@@ -246,10 +252,16 @@ void Body::setBodyKinematicParametrs(BodyKinematicParametrs &&param)
 Eigen::Matrix4f Body::getBodyMatrix(double distanceScale, double bodyScale) const
 {
     std::scoped_lock guard(m_mtx);
+    return getBodyMatrix(m_KinematicParametrs, distanceScale, bodyScale);
+}
+
+Eigen::Matrix4f Body::getBodyMatrix(const BodyKinematicParametrs &state,
+                                    double distanceScale, double bodyScale) const
+{
     Eigen::Affine3d bodyMatrix;
     bodyMatrix.setIdentity();
-    bodyMatrix.translate(m_KinematicParametrs.postition * distanceScale);
-    bodyMatrix.rotate(m_KinematicParametrs.orientation);
+    bodyMatrix.translate(state.postition * distanceScale);
+    bodyMatrix.rotate(state.orientation);
     bodyMatrix.scale(scale * bodyScale);
 
     return bodyMatrix.matrix().cast<float>();

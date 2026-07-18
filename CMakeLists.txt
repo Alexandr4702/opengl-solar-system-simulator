@@ -18,14 +18,32 @@ set(PROJECT_SOURCES
         mainwindow.cpp
         glsimulation.cpp
         body.cpp
-        world.cpp
         camera.cpp
         ShadowMapTech.cpp
+)
+
+add_library(simulation_core STATIC
+    world.cpp
+    world.h
+    simulation_types.h
+)
+set_target_properties(simulation_core PROPERTIES AUTOMOC OFF)
+target_include_directories(simulation_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/eigen
 )
 
 add_executable(Qt-opengl-phys-enige
     ${PROJECT_SOURCES}
 )
+
+add_custom_target(copy_resources ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/resources
+            ${CMAKE_CURRENT_BINARY_DIR}/resources
+    COMMENT "Copying runtime resources"
+)
+add_dependencies(Qt-opengl-phys-enige copy_resources)
 
 target_include_directories(Qt-opengl-phys-enige PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -40,4 +58,13 @@ target_link_libraries(Qt-opengl-phys-enige
         Qt6::OpenGLWidgets
         OpenGL::GL
         ${ASSIMP_LIBRARY}
+        simulation_core
 )
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(simulation_core_tests tests/simulation_core_tests.cpp)
+    set_target_properties(simulation_core_tests PROPERTIES AUTOMOC OFF)
+    target_link_libraries(simulation_core_tests PRIVATE simulation_core)
+    add_test(NAME simulation_core_tests COMMAND simulation_core_tests)
+endif()

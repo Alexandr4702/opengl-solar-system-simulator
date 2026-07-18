@@ -31,7 +31,7 @@ uniform vec3  ambient_coeffs;
 uniform vec3  diffuse_coeffs;
 uniform vec3 specular_coeffs;
 uniform float shininess;
-vec3 LightPosition = {0, 0, 0};
+uniform vec3 LightPosition;
 
 uniform sampler2D shadowMap;
 uniform samplerCube PointShadowMap;

@@ -4,9 +4,11 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 
 World::World()
 {
+    _publishedSnapshot = std::make_shared<const Snapshot>();
 }
 
 World::~World()
@@ -18,7 +20,32 @@ World::~World()
 
 void World::StartSimulations()
 {
+    if (_started.exchange(true, std::memory_order_acq_rel))
+        return;
+    publishSnapshot();
     _calculatingThread = std::thread(&World::calculatingThread, this);
+}
+
+BodyId World::addBody(double mass, const BodyState &initialState)
+{
+    if (_started.load(std::memory_order_acquire))
+        throw std::logic_error("Bodies cannot be added after the simulation starts");
+    if (!std::isfinite(mass) || mass <= std::numeric_limits<double>::min())
+        throw std::invalid_argument("Body mass must be finite and positive");
+    const BodyId id = _nextBodyId++;
+    _bodies.push_back({id, mass, initialState});
+    publishSnapshot();
+    return id;
+}
+
+std::size_t World::bodyCount() const
+{
+    return _bodies.size();
+}
+
+std::shared_ptr<const World::Snapshot> World::snapshot() const
+{
+    return std::atomic_load_explicit(&_publishedSnapshot, std::memory_order_acquire);
 }
 
 void World::setTimeScale(double scale)
@@ -45,30 +72,46 @@ void World::calculatingThread()
         const double timeScale = _timeScale.load(std::memory_order_relaxed);
         if (timeScale > 0.0)
         {
-            const int substeps = std::max(1, static_cast<int>(std::ceil(timeScale)));
-            const double stepDt = dt * timeScale / static_cast<double>(substeps);
+            const double requestedStep = baseStep * timeScale;
+            const int substeps = std::max(
+                1, static_cast<int>(std::ceil(requestedStep / maxIntegrationStep)));
+            const double stepDt = requestedStep / static_cast<double>(substeps);
 
             for (int step = 0; step < substeps; ++step)
             {
+                if (!_isPaintThreadRun.load(std::memory_order_relaxed))
+                    break;
                 if (!simulateStep(stepDt))
                 {
                     _timeScale.store(0.0, std::memory_order_relaxed);
                     break;
                 }
             }
+            publishSnapshot();
         }
         std::this_thread::sleep_for(15ms);
     }
 }
 
+void World::publishSnapshot()
+{
+    auto next = std::make_shared<Snapshot>();
+    next->reserve(_bodies.size());
+    for (const SimulationBody &body : _bodies)
+        next->push_back({body.id, body.state});
+    std::atomic_store_explicit(
+        &_publishedSnapshot, std::shared_ptr<const Snapshot>(std::move(next)),
+        std::memory_order_release);
+}
+
 bool World::simulateStep(double stepDt)
 {
-    if (!calcForcesAccelrations())
+    if (!calcForcesAccelrations(stepDt))
         return false;
 
-    for (Body &body : _bodies)
+    for (SimulationBody &body : _bodies)
     {
-        Body::BodyKinematicParametrs param(body.getBodyKinematicParametrs());
+        BodyState param(body.state);
 
         param.velocity += param.acceleration * stepDt;
         param.postition += param.velocity * stepDt;
@@ -90,20 +133,20 @@ bool World::simulateStep(double stepDt)
             return false;
         }
 
-        body.setBodyKinematicParametrs(std::move(param));
+        body.state = std::move(param);
     }
 
     return true;
 }
 
-bool World::calcForcesAccelrations()
+bool World::calcForcesAccelrations(double stepDt)
 {
-    std::vector<Body::BodyKinematicParametrs> states;
+    std::vector<BodyState> states;
     states.reserve(_bodies.size());
 
-    for (const Body &body : _bodies)
+    for (const SimulationBody &body : _bodies)
     {
-        states.push_back(body.getBodyKinematicParametrs());
+        states.push_back(body.state);
         states.back().force = Eigen::Vector3d::Zero();
     }
 
@@ -117,7 +160,7 @@ bool World::calcForcesAccelrations()
             if (!std::isfinite(distanceSquared) || distanceSquared <= minDistanceSquared)
                 continue;
 
-            const double forceScale = G * _bodies[i].getMass() * _bodies[j].getMass() /
+            const double forceScale = G * _bodies[i].mass * _bodies[j].mass /
                                       (distanceSquared * std::sqrt(distanceSquared));
             if (!std::isfinite(forceScale))
                 return false;
@@ -130,7 +173,7 @@ bool World::calcForcesAccelrations()
 
     for (std::size_t i = 0; i < states.size(); ++i)
     {
-        const double mass = _bodies[i].getMass();
+        const double mass = _bodies[i].mass;
         if (!std::isfinite(mass) || mass <= std::numeric_limits<double>::min())
             return false;
 
@@ -138,7 +181,7 @@ bool World::calcForcesAccelrations()
         if (!states[i].acceleration.allFinite())
             return false;
 
-        _bodies[i].setBodyKinematicParametrs(std::move(states[i]));
+        _bodies[i].state = std::move(states[i]);
     }
 
     return true;

@@ -31,6 +31,7 @@
 #include <boost/program_options.hpp>
 
 #include "camera.h"
+#include "simulation_types.h"
 
 class Material : public QOpenGLFunctions
 {
@@ -319,33 +320,33 @@ private:
 class Body
 {
 public:
+     enum class Role : uint8_t
+     {
+          Star,
+          Planet,
+          NaturalSatellite,
+          Spacecraft
+     };
+
      enum class RenderType : uint8_t
      {
           SHADOW,
           NORMAL,
      };
 
-     struct BodyKinematicParametrs
-     {
-          Eigen::Vector3d postition = {0, 0, 0};
-          Eigen::Vector3d velocity = {0, 0, 0};
-          Eigen::Vector3d acceleration = {0, 0, 0};
-          Eigen::Vector3d force = {0, 0, 0};
-
-          Eigen::Quaterniond orientation = Eigen::Quaterniond::Identity();
-          Eigen::Vector3d angularVelocity = {0, 0, 0};
-          Eigen::Vector3d angularAcceleration = {0, 0, 0};
-          Eigen::Vector3d torque = {0, 0, 0};
-     };
+     using BodyKinematicParametrs = BodyState;
 
      Body(QOpenGLContext *);
      Body(QOpenGLContext *, std::string filename, std::string objectName);
-     Body(Body &&);
-     Body &operator=(Body &&);
-     Body(const Body &);
-     Body &operator=(const Body &);
+     Body(Body &&) noexcept;
+     Body &operator=(Body &&) noexcept;
+     Body(const Body &) = delete;
+     Body &operator=(const Body &) = delete;
      ~Body();
      void draw(QOpenGLShaderProgram &program, RenderType type = RenderType::NORMAL,
+               double distanceScale = 1.0, double bodyScale = 1.0);
+     void draw(QOpenGLShaderProgram &program, const BodyKinematicParametrs &state,
+               RenderType type = RenderType::NORMAL,
                double distanceScale = 1.0, double bodyScale = 1.0);
      void update();
 
@@ -368,11 +369,14 @@ public:
      void setBodyScale(Eigen::Vector3d &&scale);
 
      Eigen::Matrix4f getBodyMatrix(double distanceScale = 1.0, double bodyScale = 1.0) const;
+     Eigen::Matrix4f getBodyMatrix(const BodyKinematicParametrs &state,
+                                   double distanceScale = 1.0, double bodyScale = 1.0) const;
 
      const std::string &getName() const
      {
           return name;
      }
+     Role getRole() const { return role; }
 
      const double &getMass() const { return mass; }
 
@@ -381,11 +385,12 @@ private:
      bool ImportTestModel();
 
 private:
-     QOpenGLContext *ctx;
+     QOpenGLContext *ctx = nullptr;
 
      Eigen::Matrix3d m_J;
-     double mass;
+     double mass = 0.0;
      std::string name;
+     Role role = Role::Planet;
 
      Eigen::Vector3d scale = {1, 1, 1};
 

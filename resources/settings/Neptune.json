@@ -4,10 +4,11 @@
     "quaternion": [1.0, 0, 0, 0],
     "angularVelocity": [0, 0.00650029516571445, 0],
     "mass": 17.1476172934597,
+    "role": "planet",
     "shaderName": "PlanetShader",
     "scale": [3.86469941924345, 3.86469941924345, 3.86469941924345],
     "type": "Planet",
     "castsShadows": 1,
-    "modelPath": "../resources/models/Neptune/Neptune.obj",
+    "modelPath": "../models/Neptune/Neptune.obj",
     "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 }

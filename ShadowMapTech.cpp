@@ -120,6 +120,10 @@ void ShadowMapFBO::resize(int WindowWidth, int WindowHeight)
 
 CascadedShadowMapFBO::CascadedShadowMapFBO(QOpenGLContext *ctx_) : QOpenGLExtraFunctions(ctx_)
 {
+    m_depthMapFBO = 0;
+    m_depthCubemap = 0;
+    m_width = 0;
+    m_height = 0;
 }
 
 CascadedShadowMapFBO::~CascadedShadowMapFBO()
@@ -144,7 +148,8 @@ bool CascadedShadowMapFBO::Init(unsigned int WindowWidth, unsigned int WindowHei
     glGenTextures(1, &m_depthCubemap);
     glBindTexture(GL_TEXTURE_CUBE_MAP, m_depthCubemap);
     for (unsigned int i = 0; i < 6; ++i)
-        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_DEPTH_COMPONENT, m_width, m_height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_DEPTH_COMPONENT32F,
+                     m_width, m_height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -161,9 +166,38 @@ bool CascadedShadowMapFBO::Init(unsigned int WindowWidth, unsigned int WindowHei
     if (Status != GL_FRAMEBUFFER_COMPLETE)
     {
         printf("FB error, status: 0x%x\n", Status);
-        // return false;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return false;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
+}
+
+bool CascadedShadowMapFBO::resize(int WindowWidth, int WindowHeight)
+{
+    if (WindowWidth <= 0 || WindowHeight <= 0)
+        return false;
+    if (static_cast<uint32_t>(WindowWidth) == m_width &&
+        static_cast<uint32_t>(WindowHeight) == m_height)
+        return true;
+
+    m_width = static_cast<uint32_t>(WindowWidth);
+    m_height = static_cast<uint32_t>(WindowHeight);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, m_depthCubemap);
+    for (unsigned int face = 0; face < 6; ++face)
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_DEPTH_COMPONENT32F,
+                     m_width, m_height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, m_depthMapFBO);
+    glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, m_depthCubemap, 0);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+    {
+        std::cerr << "Shadow cubemap resize failed, status: 0x" << std::hex << status
+                  << std::dec << '\n';
+        return false;
+    }
     return true;
 }
 
