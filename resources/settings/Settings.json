@@ -18,9 +18,9 @@
     },
     "scales": {
         "time": 1.0,
-        "orbitalDistance": 0.0002,
-        "body": 1.0,
-        "sun": 0.01,
+        "orbitalDistance": 0.002,
+        "body": 0.1,
+        "sun": 0.1,
         "smallObject": 1.0
     }
 }
