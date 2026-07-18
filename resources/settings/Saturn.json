@@ -1,0 +1,13 @@
+{
+    "position": [-171541.341195658, -143940.276128932, 0],
+    "velocity": [0.0583864816456763, -0.0695822992601706, 0],
+    "quaternion": [1.0, 0, 0, 0],
+    "angularVelocity": [0, 0.009828, 0],
+    "mass": 95.1609041239478,
+    "shaderName": "PlanetShader",
+    "scale": [0.0182803327578088, 0.0182803327578088, 0.0182803327578088],
+    "type": "Planet",
+    "castsShadows": 1,
+    "modelPath": "../resources/models/Saturn/Saturn.glb",
+    "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+}

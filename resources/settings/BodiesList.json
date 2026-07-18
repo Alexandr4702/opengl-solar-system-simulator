@@ -13,6 +13,26 @@
         "jsonPath": "../resources/settings/Mercury.json"
     },
     {
+        "name": "Venus",
+        "jsonPath": "../resources/settings/Venus.json"
+    },
+    {
+        "name": "Mars",
+        "jsonPath": "../resources/settings/Mars.json"
+    },
+    {
+        "name": "Jupiter",
+        "jsonPath": "../resources/settings/Jupiter.json"
+    },
+    {
+        "name": "Saturn",
+        "jsonPath": "../resources/settings/Saturn.json"
+    },
+    {
+        "name": "Uranus",
+        "jsonPath": "../resources/settings/Uranus.json"
+    },
+    {
         "name": "Moon",
         "jsonPath": "../resources/settings/Moon.json"
     },
