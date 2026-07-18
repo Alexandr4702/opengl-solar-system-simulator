@@ -32,8 +32,24 @@ class GlSimulation : public QOpenGLWidget, public QOpenGLFunctions
 {
     Q_OBJECT
 public:
+    struct ScaleSettings
+    {
+        double time = 1.0;
+        double orbitalDistance = 1.0e-4;
+        double body = 1.0;
+        double sun = 0.01;
+        double smallObject = 1.0;
+    };
+
     explicit GlSimulation(QWidget *parent);
     ~GlSimulation() override;
+    const ScaleSettings &initialScaleSettings() const;
+    void setTimeScale(double scale);
+    void setDistanceScale(double scale);
+    void setBodyScale(double scale);
+    void setSunScale(double scale);
+    void setSmallObjectScale(double scale);
+    void resetCamera();
 
 protected:
     void initializeGL() override;
@@ -51,6 +67,8 @@ private:
     bool createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProgramm_, std::string vertesShader, std::string geometryShader, std::string fragmentShader);
     void readBodiesFromJson(std::string jsonName);
     void readSettings(std::string jsonName);
+    double renderScaleFor(const Body &body) const;
+    float shadowFarPlane() const;
 
     QOpenGLShaderProgram _shaderProgrammBody;
 
@@ -58,6 +76,21 @@ private:
 
     std::shared_ptr<World> _world;
     Camera _cam;
+    Eigen::Vector3d _initialCameraPosition = {0.0, 0.0, 160.0};
+    Eigen::Quaterniond _initialCameraRotation = Eigen::Quaterniond::Identity();
+    Eigen::Vector3d _initialCameraScale = Eigen::Vector3d::Ones();
+    ScaleSettings _initialScales;
+    Eigen::Vector3d _lastFollowPosition = Eigen::Vector3d::Zero();
+    bool _hasFollowPosition = false;
+    double _distanceScale = 1.0;
+    double _bodyScale = 1.0;
+    double _sunScale = 1.0;
+    double _smallObjectScale = 1.0;
+    double _cameraAcceleration = 30.0;
+    double _cameraMaxSpeed = 80.0;
+    double _cameraDamping = 6.0;
+    double _cameraRotationSpeed = 45.0;
+    std::atomic<bool> _resetCameraMotion = false;
 
     std::thread _paintThreadHandle;
     std::atomic<bool> _isPaintThreadRun = true;

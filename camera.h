@@ -25,13 +25,14 @@ public:
     struct CamParametrs
     {
         float near_plane = .1f;
-        float far_plane = 1000.0f;
+        float far_plane = 1000000.0f;
         float aspect_ratio = 1;
         float fov = 60.f;
     };
 
     Camera();
     void setAspectRatio(float ratio);
+    void setFieldOfView(float fovDegrees);
     void setProjetionMatrix(Eigen::Matrix4d mat);
     void setProjetionMatrix(float fovY, float aspectRatio, float zNear, float zFar);
     Eigen::Matrix4d getProjetionMatrix() const;
@@ -48,6 +49,7 @@ public:
     void setCamRotation(Eigen::Quaterniond &rot);
     void setCamRotation(Eigen::Quaterniond &&rot);
     void ScaleCam(Eigen::Vector3d &scal);
+    void setScaleCam(const Eigen::Vector3d &scal);
     Eigen::Matrix4d getCameraMatrix() const;
     Eigen::Matrix4f getCameraProjectiveMatrix() const;
     void printCameraParam(std::ostream &out) const;

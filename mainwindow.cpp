@@ -1,13 +1,149 @@
 #include "mainwindow.h"
 
-Mainwindow::Mainwindow()
+#include <QFrame>
+#include <QLabel>
+#include <QPushButton>
+#include <QSlider>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
 {
-    resize(800, 600);
-    _simulation = std::make_shared<GlSimulation>(this);
-    _simulation->setGeometry(QRect(0, 0, 800 * _simulationScreenRatio, 600));
+int logarithmicSliderValue(double scale, int zeroExponentValue, double stepsPerDecade,
+                           int minimum, int maximum)
+{
+    if (!std::isfinite(scale) || scale <= 0.0)
+        return minimum;
+    return std::clamp(static_cast<int>(std::lround(zeroExponentValue +
+                                                   stepsPerDecade * std::log10(scale))),
+                      minimum, maximum);
+}
 }
 
-void Mainwindow::resizeEvent(QResizeEvent *event)
+Mainwindow::Mainwindow()
 {
-    _simulation->setGeometry(QRect(0, 0, event->size().width() * _simulationScreenRatio, event->size().height()));
+    resize(1100, 700);
+
+    auto *mainLayout = new QHBoxLayout(this);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+
+    _simulation = std::make_shared<GlSimulation>(this);
+    mainLayout->addWidget(_simulation.get(), 1);
+    const auto &initialScales = _simulation->initialScaleSettings();
+    const int defaultTimeSliderValue = initialScales.time <= 0.0
+                                           ? 0
+                                           : logarithmicSliderValue(initialScales.time, 501, 250.0, 1, 1501);
+    const int defaultDistanceSliderValue = logarithmicSliderValue(
+        initialScales.orbitalDistance, 1000, 250.0, 0, 1000);
+    const int defaultBodySliderValue = logarithmicSliderValue(initialScales.body, 250, 250.0, 0, 1000);
+    const int defaultSunSliderValue = logarithmicSliderValue(initialScales.sun, 500, 250.0, 0, 1000);
+    const int defaultSmallObjectSliderValue = logarithmicSliderValue(
+        initialScales.smallObject, 400, 200.0, 0, 1200);
+
+    auto *controlPanel = new QFrame(this);
+    controlPanel->setFixedWidth(280);
+    controlPanel->setFrameShape(QFrame::StyledPanel);
+    auto *controls = new QVBoxLayout(controlPanel);
+
+    auto *title = new QLabel(QStringLiteral("Simulation Controls"), controlPanel);
+    QFont titleFont = title->font();
+    titleFont.setBold(true);
+    title->setFont(titleFont);
+    controls->addWidget(title);
+
+    auto addSlider = [controls, controlPanel](const QString &name) {
+        auto *nameLabel = new QLabel(name, controlPanel);
+        auto *valueLabel = new QLabel(controlPanel);
+        auto *slider = new QSlider(Qt::Horizontal, controlPanel);
+        controls->addWidget(nameLabel);
+        controls->addWidget(slider);
+        controls->addWidget(valueLabel);
+        return std::pair<QSlider *, QLabel *>(slider, valueLabel);
+    };
+
+    const auto timeControls = addSlider(QStringLiteral("Time Scale"));
+    QSlider *timeSlider = timeControls.first;
+    QLabel *timeValue = timeControls.second;
+    timeSlider->setRange(0, 1501);
+    timeSlider->setValue(defaultTimeSliderValue);
+    connect(timeSlider, &QSlider::valueChanged, this, [this, timeValue](int value) {
+        const double scale = value == 0 ? 0.0 : std::pow(10.0, (value - 501) / 250.0);
+        _simulation->setTimeScale(scale);
+        timeValue->setText(value == 0 ? QStringLiteral("Paused")
+                                      : QStringLiteral("%1×").arg(scale, 0, 'g', 4));
+    });
+    timeSlider->valueChanged(timeSlider->value());
+
+    const auto distanceControls = addSlider(QStringLiteral("Orbital Distance Scale"));
+    QSlider *distanceSlider = distanceControls.first;
+    QLabel *distanceValue = distanceControls.second;
+    distanceSlider->setRange(0, 1000);
+    distanceSlider->setValue(defaultDistanceSliderValue);
+    connect(distanceSlider, &QSlider::valueChanged, this, [this, distanceValue](int value) {
+        const double scale = std::pow(10.0, (value - 1000) / 250.0);
+        _simulation->setDistanceScale(scale);
+        distanceValue->setText(QStringLiteral("%1×").arg(scale, 0, 'g', 4));
+    });
+    distanceSlider->valueChanged(distanceSlider->value());
+
+    const auto bodyControls = addSlider(QStringLiteral("Planets and Moon Scale"));
+    QSlider *bodySlider = bodyControls.first;
+    QLabel *bodyValue = bodyControls.second;
+    bodySlider->setRange(0, 1000);
+    bodySlider->setValue(defaultBodySliderValue);
+    connect(bodySlider, &QSlider::valueChanged, this, [this, bodyValue](int value) {
+        const double scale = std::pow(10.0, (value - 250) / 250.0);
+        _simulation->setBodyScale(scale);
+        bodyValue->setText(QStringLiteral("%1×").arg(scale, 0, 'g', 4));
+    });
+    bodySlider->valueChanged(bodySlider->value());
+
+    const auto sunControls = addSlider(QStringLiteral("Sun Scale"));
+    QSlider *sunSlider = sunControls.first;
+    QLabel *sunValue = sunControls.second;
+    sunSlider->setRange(0, 1000);
+    sunSlider->setValue(defaultSunSliderValue);
+    connect(sunSlider, &QSlider::valueChanged, this, [this, sunValue](int value) {
+        const double scale = std::pow(10.0, (value - 500) / 250.0);
+        _simulation->setSunScale(scale);
+        sunValue->setText(QStringLiteral("%1×").arg(scale, 0, 'g', 4));
+    });
+    sunSlider->valueChanged(sunSlider->value());
+
+    const auto smallObjectControls = addSlider(QStringLiteral("Small Object Scale"));
+    QSlider *smallObjectSlider = smallObjectControls.first;
+    QLabel *smallObjectValue = smallObjectControls.second;
+    smallObjectSlider->setRange(0, 1200);
+    smallObjectSlider->setValue(defaultSmallObjectSliderValue);
+    connect(smallObjectSlider, &QSlider::valueChanged, this, [this, smallObjectValue](int value) {
+        const double scale = std::pow(10.0, (value - 400) / 200.0);
+        _simulation->setSmallObjectScale(scale);
+        smallObjectValue->setText(QStringLiteral("%1×").arg(scale, 0, 'g', 4));
+    });
+    smallObjectSlider->valueChanged(smallObjectSlider->value());
+
+    auto *resetCameraButton = new QPushButton(QStringLiteral("Reset Camera"), controlPanel);
+    connect(resetCameraButton, &QPushButton::clicked, this, [this]() {
+        _simulation->resetCamera();
+    });
+    controls->addWidget(resetCameraButton);
+
+    auto *resetScalesButton = new QPushButton(QStringLiteral("Reset Scales"), controlPanel);
+    connect(resetScalesButton, &QPushButton::clicked, this,
+            [timeSlider, distanceSlider, bodySlider, sunSlider, smallObjectSlider,
+             defaultTimeSliderValue, defaultDistanceSliderValue, defaultBodySliderValue,
+             defaultSunSliderValue, defaultSmallObjectSliderValue]() {
+                timeSlider->setValue(defaultTimeSliderValue);
+                distanceSlider->setValue(defaultDistanceSliderValue);
+                bodySlider->setValue(defaultBodySliderValue);
+                sunSlider->setValue(defaultSunSliderValue);
+                smallObjectSlider->setValue(defaultSmallObjectSliderValue);
+            });
+    controls->addWidget(resetScalesButton);
+
+    controls->addStretch(1);
+    mainLayout->addWidget(controlPanel);
 }

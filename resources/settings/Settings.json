@@ -1,6 +1,26 @@
 {
-    "BodyScaleFactor": 1,
-    "PlanetScaleFactor": 1,
-    "DistanceScaleFactor": 1,
-    "CamPos": [0, 2, -3]
+    "units": {
+        "distance": "mean Earth radius",
+        "mass": "Earth mass",
+        "time": "minute"
+    },
+    "camera": {
+        "position": [0, 0, 220],
+        "rotation": [1, 0, 0, 0],
+        "scale": [1, 1, 1],
+        "fovDegrees": 70.0,
+        "movement": {
+            "acceleration": 30.0,
+            "maxSpeed": 80.0,
+            "damping": 6.0,
+            "rotationSpeedDegrees": 45.0
+        }
+    },
+    "scales": {
+        "time": 1.0,
+        "orbitalDistance": 0.0002,
+        "body": 1.0,
+        "sun": 0.01,
+        "smallObject": 1.0
+    }
 }
