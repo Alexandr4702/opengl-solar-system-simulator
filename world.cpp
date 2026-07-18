@@ -26,7 +26,7 @@ void World::setTimeScale(double scale)
     if (!std::isfinite(scale))
         scale = 1.0;
 
-    _timeScale.store(std::clamp(scale, 0.0, 10000.0), std::memory_order_relaxed);
+    _timeScale.store(std::clamp(scale, 0.0, 1000000.0), std::memory_order_relaxed);
 }
 
 double World::getTimeScale() const
@@ -37,16 +37,29 @@ double World::getTimeScale() const
 void World::calculatingThread()
 {
     using namespace std::literals::chrono_literals;
-    using namespace std;
-    using namespace Eigen;
+
+    auto previousUpdate = std::chrono::steady_clock::now();
 
     while (_isPaintThreadRun.load(std::memory_order_relaxed))
     {
+        const auto currentUpdate = std::chrono::steady_clock::now();
+        const double elapsedSeconds = std::clamp(
+            std::chrono::duration<double>(currentUpdate - previousUpdate).count(), 0.0, 0.25);
+        previousUpdate = currentUpdate;
+
         const double timeScale = _timeScale.load(std::memory_order_relaxed);
         if (timeScale > 0.0)
         {
-            const int substeps = std::max(1, static_cast<int>(std::ceil(timeScale)));
-            const double stepDt = dt * timeScale / static_cast<double>(substeps);
+            // Simulation time is measured in minutes. At 1x, one real second advances
+            // the world by one simulated second.
+            const double elapsedSimulationMinutes = elapsedSeconds * timeScale / 60.0;
+            // Preserve the original precision through 10,000x. Above that, increase
+            // the maximum substep gradually so the highest speeds remain responsive.
+            const double maxStepDt = std::clamp(
+                dt * std::sqrt(timeScale / 10000.0), dt, 1.0);
+            const int substeps = std::max(
+                1, static_cast<int>(std::ceil(elapsedSimulationMinutes / maxStepDt)));
+            const double stepDt = elapsedSimulationMinutes / static_cast<double>(substeps);
 
             for (int step = 0; step < substeps; ++step)
             {

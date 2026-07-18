@@ -6,7 +6,7 @@ all eight planets, the Moon, and a CubeSat.
 
 ## Features
 
-- Newtonian gravitational simulation with adjustable time scale up to 10,000x.
+- Newtonian gravitational simulation with adjustable time scale up to 1,000,000x.
 - The Sun, eight planets, the Moon, and a small spacecraft.
 - Planet masses, radii, orbital distances, and initial velocities expressed in
   consistent simulation units.
@@ -49,12 +49,11 @@ cmake -S . -B build
 cmake --build build
 ```
 
-Run the executable from the build directory so the current resource paths are
-resolved correctly:
+Resources are resolved from the configured project resource directory, so the
+executable can be started from any working directory:
 
 ```powershell
-cd build
-./Qt-opengl-phys-enige.exe
+./build/Qt-opengl-phys-enige.exe
 ```
 
 ## Simulation units

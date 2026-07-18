@@ -12,6 +12,10 @@
 
 namespace
 {
+constexpr int timeSliderZero = 501;
+constexpr int timeSliderMaximum = 2001;
+constexpr double timeSliderStepsPerDecade = 250.0;
+
 int logarithmicSliderValue(double scale, int zeroExponentValue, double stepsPerDecade,
                            int minimum, int maximum)
 {
@@ -35,7 +39,9 @@ Mainwindow::Mainwindow()
     const auto &initialScales = _simulation->initialScaleSettings();
     const int defaultTimeSliderValue = initialScales.time <= 0.0
                                            ? 0
-                                           : logarithmicSliderValue(initialScales.time, 501, 250.0, 1, 1501);
+                                           : logarithmicSliderValue(initialScales.time, timeSliderZero,
+                                                                    timeSliderStepsPerDecade, 1,
+                                                                    timeSliderMaximum);
     const int defaultDistanceSliderValue = logarithmicSliderValue(
         initialScales.orbitalDistance, 1000, 250.0, 0, 1000);
     const int defaultBodySliderValue = logarithmicSliderValue(initialScales.body, 250, 250.0, 0, 1000);
@@ -67,10 +73,13 @@ Mainwindow::Mainwindow()
     const auto timeControls = addSlider(QStringLiteral("Time Scale"));
     QSlider *timeSlider = timeControls.first;
     QLabel *timeValue = timeControls.second;
-    timeSlider->setRange(0, 1501);
+    timeSlider->setRange(0, timeSliderMaximum);
     timeSlider->setValue(defaultTimeSliderValue);
     connect(timeSlider, &QSlider::valueChanged, this, [this, timeValue](int value) {
-        const double scale = value == 0 ? 0.0 : std::pow(10.0, (value - 501) / 250.0);
+        const double scale = value == 0
+                                 ? 0.0
+                                 : std::pow(10.0, (value - timeSliderZero) /
+                                                      timeSliderStepsPerDecade);
         _simulation->setTimeScale(scale);
         timeValue->setText(value == 0 ? QStringLiteral("Paused")
                                       : QStringLiteral("%1×").arg(scale, 0, 'g', 4));
