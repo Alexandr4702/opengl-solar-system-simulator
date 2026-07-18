@@ -16,6 +16,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 class ShadowMapFBO : public QOpenGLFunctions
 {
@@ -31,8 +32,8 @@ public:
 private:
     uint m_width = 0;
     uint m_height = 0;
-    GLuint m_fbo;
-    GLuint m_shadowMap;
+    GLuint m_fbo = 0;
+    GLuint m_shadowMap = 0;
 };
 
 class CascadedShadowMapFBO : public QOpenGLExtraFunctions
@@ -53,9 +54,10 @@ public:
     }
 
 private:
-    GLuint m_depthMapFBO;
-    GLuint m_depthCubemap;
-    uint32_t m_width, m_height;
+    GLuint m_depthMapFBO = 0;
+    GLuint m_depthCubemap = 0;
+    uint32_t m_width = 0;
+    uint32_t m_height = 0;
 };
 
 class ShadowMapTech : public QOpenGLFunctions
@@ -67,7 +69,8 @@ public:
 
     bool Init(unsigned int Width, unsigned int Height)
     {
-        _shadowMapFBO->Init(Width, Height);
+        if (!_shadowMapFBO->Init(Width, Height))
+            return false;
 
         _lightMatrixLocation = _shaderProgramTechMap.uniformLocation("light_matrix");
         _projectiveMatrixLocation = _shaderProgramTechMap.uniformLocation("projective_matrix");
@@ -143,7 +146,8 @@ public:
         _height = shadowMapSize;
         updateProjectionMatrices();
 
-        _shadowMapFBO->Init(_width, _height);
+        if (!_shadowMapFBO->Init(_width, _height))
+            return false;
 
         _far_planeLocation = _shaderProgramTechMap.uniformLocation("far_plane");
         _near_planeLocation = _shaderProgramTechMap.uniformLocation("near_plane");
@@ -154,15 +158,16 @@ public:
             _shadowMatrixesLocations[i] = _shaderProgramTechMap.uniformLocation(std::string("shadowMatrices[" + std::to_string(i) + "]").data());
         }
 
+        const bool missingShadowMatrix = std::any_of(
+            std::begin(_shadowMatrixesLocations), std::end(_shadowMatrixesLocations),
+            [](int location) { return location < 0; });
         if (_far_planeLocation < 0 ||
-            _lightPosLocation < 0)
+            _lightPosLocation < 0 || missingShadowMatrix)
         {
             std::cerr << "Unable to find location\n";
             return false;
         }
         return true;
-
-        return false;
     }
 
     void setMatrixes(Eigen::Matrix4f &lightMatrix, Eigen::Matrix4f &prjectiveMatrix)

@@ -1,9 +1,63 @@
 #include "body.h"
 
+#include <cmath>
 #include <iostream>
+#include <stdexcept>
 
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
+
+namespace
+{
+#ifndef SOLAR_SYSTEM_RESOURCE_DIR
+#define SOLAR_SYSTEM_RESOURCE_DIR "../resources"
+#endif
+
+Eigen::Vector3d readVector3(const pt::ptree &tree, const std::string &key)
+{
+    const auto values = tree.get_child_optional(key);
+    if (!values || values->size() != 3)
+        throw std::runtime_error("Field '" + key + "' must contain exactly 3 numbers");
+
+    Eigen::Vector3d result;
+    auto value = values->begin();
+    for (Eigen::Index index = 0; index < 3; ++index, ++value)
+        result[index] = value->second.get_value<double>();
+
+    if (!result.allFinite())
+        throw std::runtime_error("Field '" + key + "' contains a non-finite value");
+    return result;
+}
+
+Eigen::Quaterniond readQuaternion(const pt::ptree &tree, const std::string &key)
+{
+    const auto values = tree.get_child_optional(key);
+    if (!values || values->size() != 4)
+        throw std::runtime_error("Field '" + key + "' must contain exactly 4 numbers");
+
+    auto value = values->begin();
+    const double w = (value++)->second.get_value<double>();
+    const double x = (value++)->second.get_value<double>();
+    const double y = (value++)->second.get_value<double>();
+    const double z = value->second.get_value<double>();
+    Eigen::Quaterniond result(w, x, y, z);
+    if (!result.coeffs().allFinite() || result.norm() <= 0.0)
+        throw std::runtime_error("Field '" + key + "' contains an invalid quaternion");
+    return result.normalized();
+}
+
+std::string modelResourcePath(const std::string &configuredPath)
+{
+    std::string normalized = std::filesystem::path(configuredPath).generic_string();
+    const std::string marker = "models/";
+    const std::size_t markerPosition = normalized.find(marker);
+    if (markerPosition == std::string::npos)
+        throw std::runtime_error("Model path must point inside the resources/models directory: " + configuredPath);
+
+    return (std::filesystem::path(SOLAR_SYSTEM_RESOURCE_DIR) /
+            std::filesystem::path(normalized.substr(markerPosition))).lexically_normal().string();
+}
+}
 
 Body::Body(QOpenGLContext *context) : ctx(context)
 {
@@ -11,83 +65,25 @@ Body::Body(QOpenGLContext *context) : ctx(context)
 
 Body::Body(QOpenGLContext *context, std::string filename, std::string objectName) : ctx(context), name(objectName)
 {
-    pt ::ptree SettingsTree;
+    pt::ptree settingsTree;
+    read_json(filename, settingsTree);
 
-    try
-    {
-        read_json(filename, SettingsTree);
-    }
-    catch (pt ::json_parser_error &e)
-    {
-        std ::cout << "Failed to parse the json string.\n"
-                   << e.what();
-        throw;
-    }
-    catch (...)
-    {
-        std ::cout << "Failed !!!\n";
-        throw;
-    }
-    auto positionIt = SettingsTree.find("position");
-    auto velocityIt = SettingsTree.find("velocity");
-    auto quaternionIt = SettingsTree.find("quaternion");
-    auto angularVelocityIt = SettingsTree.find("angularVelocity");
-    auto massIt = SettingsTree.find("mass");
-    auto scaleIt = SettingsTree.find("scale");
-    auto visualScaleIt = SettingsTree.find("visualScale");
-    auto castsShadowsIt = SettingsTree.find("castsShadows");
-    auto modelPathIt = SettingsTree.find("modelPath");
+    m_KinematicParametrs.postition = readVector3(settingsTree, "position");
+    m_KinematicParametrs.velocity = readVector3(settingsTree, "velocity");
+    m_KinematicParametrs.orientation = readQuaternion(settingsTree, "quaternion");
+    m_KinematicParametrs.angularVelocity = readVector3(settingsTree, "angularVelocity");
+    scale = settingsTree.get_child_optional("visualScale")
+                ? readVector3(settingsTree, "visualScale")
+                : readVector3(settingsTree, "scale");
 
-    try
-    {
-        if (positionIt == SettingsTree.not_found() || velocityIt == SettingsTree.not_found() || quaternionIt == SettingsTree.not_found() || angularVelocityIt == SettingsTree.not_found() || massIt == SettingsTree.not_found() || scaleIt == SettingsTree.not_found() || castsShadowsIt == SettingsTree.not_found() || modelPathIt == SettingsTree.not_found())
-            throw 1;
-    }
-    catch (int)
-    {
-        std::cout << "what pos " << (positionIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what vel " << (velocityIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what quat " << (quaternionIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what angularVel " << (angularVelocityIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what mass " << (massIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what scale " << (scaleIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what castsShadows " << (castsShadowsIt == SettingsTree.not_found()) << "\n";
-        std::cout << "what modelPath " << (modelPathIt == SettingsTree.not_found()) << "\n";
-    }
+    mass = settingsTree.get<double>("mass");
+    if (!std::isfinite(mass) || mass <= 0.0)
+        throw std::runtime_error("Field 'mass' must be a positive finite number");
 
-    m_KinematicParametrs.postition[0] = std::next(positionIt->second.begin(), 0)->second.get_value<double>();
-    m_KinematicParametrs.postition[1] = std::next(positionIt->second.begin(), 1)->second.get_value<double>();
-    m_KinematicParametrs.postition[2] = std::next(positionIt->second.begin(), 2)->second.get_value<double>();
-
-    m_KinematicParametrs.velocity[0] = std::next(velocityIt->second.begin(), 0)->second.get_value<double>();
-    m_KinematicParametrs.velocity[1] = std::next(velocityIt->second.begin(), 1)->second.get_value<double>();
-    m_KinematicParametrs.velocity[2] = std::next(velocityIt->second.begin(), 2)->second.get_value<double>();
-
-    m_KinematicParametrs.orientation.w() = std::next(quaternionIt->second.begin(), 0)->second.get_value<double>();
-    m_KinematicParametrs.orientation.x() = std::next(quaternionIt->second.begin(), 1)->second.get_value<double>();
-    m_KinematicParametrs.orientation.y() = std::next(quaternionIt->second.begin(), 2)->second.get_value<double>();
-    m_KinematicParametrs.orientation.z() = std::next(quaternionIt->second.begin(), 3)->second.get_value<double>();
-
-    m_KinematicParametrs.angularVelocity[0] = std::next(angularVelocityIt->second.begin(), 0)->second.get_value<double>();
-    m_KinematicParametrs.angularVelocity[1] = std::next(angularVelocityIt->second.begin(), 1)->second.get_value<double>();
-    m_KinematicParametrs.angularVelocity[2] = std::next(angularVelocityIt->second.begin(), 2)->second.get_value<double>();
-
-    scale[0] = std::next(scaleIt->second.begin(), 0)->second.get_value<double>();
-    scale[1] = std::next(scaleIt->second.begin(), 1)->second.get_value<double>();
-    scale[2] = std::next(scaleIt->second.begin(), 2)->second.get_value<double>();
-
-    if (visualScaleIt != SettingsTree.not_found())
-    {
-        scale[0] = std::next(visualScaleIt->second.begin(), 0)->second.get_value<double>();
-        scale[1] = std::next(visualScaleIt->second.begin(), 1)->second.get_value<double>();
-        scale[2] = std::next(visualScaleIt->second.begin(), 2)->second.get_value<double>();
-    }
-
-    mass = massIt->second.get_value<double>();
-
-    m_castsShadows = castsShadowsIt->second.get_value<int>();
-
-    ImportModel(modelPathIt->second.data());
+    m_castsShadows = settingsTree.get<bool>("castsShadows");
+    const std::string modelPath = modelResourcePath(settingsTree.get<std::string>("modelPath"));
+    if (!ImportModel(modelPath))
+        throw std::runtime_error("Unable to import model for body '" + name + "': " + modelPath);
 }
 
 Body::Body(Body &&body)

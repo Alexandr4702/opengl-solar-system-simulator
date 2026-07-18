@@ -2,15 +2,45 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
+#include <stdexcept>
 
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
 
+namespace
+{
+#ifndef SOLAR_SYSTEM_RESOURCE_DIR
+#define SOLAR_SYSTEM_RESOURCE_DIR "../resources"
+#endif
+
+std::string resourcePath(const std::filesystem::path &relativePath)
+{
+    return (std::filesystem::path(SOLAR_SYSTEM_RESOURCE_DIR) / relativePath).lexically_normal().string();
+}
+}
+
 GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
 {
     _world = std::make_shared<World>();
-    readSettings("../resources/settings/Settings.json");
+    try
+    {
+        readSettings(resourcePath("settings/Settings.json"));
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "Unable to load Settings.json; using built-in defaults: "
+                  << error.what() << '\n';
+        _cam.setTranslationCam(_initialCameraPosition);
+        _cam.setCamRotation(_initialCameraRotation);
+        _cam.setScaleCam(_initialCameraScale);
+        setTimeScale(_initialScales.time);
+        setDistanceScale(_initialScales.orbitalDistance);
+        setBodyScale(_initialScales.body);
+        setSunScale(_initialScales.sun);
+        setSmallObjectScale(_initialScales.smallObject);
+    }
     {
         std::scoped_lock(_pressedKeyMutex);
         _PressedKey[Qt::Key_W] = false;
@@ -111,23 +141,42 @@ float GlSimulation::shadowFarPlane() const
 void GlSimulation::initializeGL()
 {
     initializeOpenGLFunctions();
+    _renderingReady = false;
 
     _shadowMapTechPtr = std::make_unique<PointShadowMapTech>(context());
 
-    createShaderProgramFromFiles(_shaderProgrammBody,
-                                 "../resources/shaders/Body/vertex_shader.vert",
-                                 "../resources/shaders/Body/fragment_shader.frag");
-    createShaderProgramFromFiles(_shadowMapTechPtr->_shaderProgramTechMap,
-                                 "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert",
-                                 "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom",
-                                 "../resources/shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag");
+    const bool bodyShaderReady = createShaderProgramFromFiles(
+        _shaderProgrammBody,
+        resourcePath("shaders/Body/vertex_shader.vert"),
+        resourcePath("shaders/Body/fragment_shader.frag"));
+    const bool shadowShaderReady = createShaderProgramFromFiles(
+        _shadowMapTechPtr->_shaderProgramTechMap,
+        resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert"),
+        resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom"),
+        resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag"));
+    if (!bodyShaderReady || !shadowShaderReady)
+    {
+        std::cerr << "Unable to initialize shader programs\n";
+        return;
+    }
 
     _shadowMapTechPtr->set_FarNear(0.01f, shadowFarPlane());
 
     if (!_shadowMapTechPtr->Init(size().width(), size().height()))
+    {
         std::cerr << "Unable to initialize point shadow mapping\n";
+        return;
+    }
 
-    readBodiesFromJson("../resources/settings/BodiesList.json");
+    try
+    {
+        readBodiesFromJson(resourcePath("settings/BodiesList.json"));
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "Unable to load simulation bodies: " << error.what() << '\n';
+        return;
+    }
 
     glClearDepth(1.f);
     glClearColor(0.0f, 0.0f, 0.0f, 0.f);
@@ -136,6 +185,7 @@ void GlSimulation::initializeGL()
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+    _renderingReady = true;
     _world->StartSimulations();
     _paintThreadHandle = std::thread(&GlSimulation::paintThreadfoo, this);
 }
@@ -143,6 +193,8 @@ void GlSimulation::initializeGL()
 void GlSimulation::paintGL()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (!_renderingReady)
+        return;
 
     for (const auto &body : _world->_bodies)
     {
@@ -358,123 +410,119 @@ void GlSimulation::mouseReleaseEvent(QMouseEvent *event)
 
 bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProgramm_, std::string vertesShaderPath, std::string fragmentShaderPath)
 {
-    using namespace std;
-
-    QOpenGLShaderProgram ret;
-
     QOpenGLShader vertexShader(QOpenGLShader::Vertex);
     QOpenGLShader fragmentShader(QOpenGLShader::Fragment);
 
     if (!vertexShader.compileSourceFile(vertesShaderPath.c_str()))
     {
-        cout << vertexShader.log().toStdString() << " asd\n";
+        std::cerr << "Vertex shader compilation failed (" << vertesShaderPath << "): "
+                  << vertexShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!fragmentShader.compileSourceFile(fragmentShaderPath.c_str()))
     {
-        cout << fragmentShader.log().toStdString() << " asd\n";
+        std::cerr << "Fragment shader compilation failed (" << fragmentShaderPath << "): "
+                  << fragmentShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&vertexShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&fragmentShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.link())
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << "Shader program link failed: " << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
     return true;
 }
 
 bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProgramm_, std::string vertesShaderPath, std::string geometryShaderPath, std::string fragmentShaderPath)
 {
-    using namespace std;
-
-    QOpenGLShaderProgram ret;
-
     QOpenGLShader vertexShader(QOpenGLShader::Vertex);
     QOpenGLShader geometryShader(QOpenGLShader::Geometry);
     QOpenGLShader fragmentShader(QOpenGLShader::Fragment);
 
     if (!vertexShader.compileSourceFile(vertesShaderPath.c_str()))
     {
-        cout << vertexShader.log().toStdString() << " asd\n";
+        std::cerr << "Vertex shader compilation failed (" << vertesShaderPath << "): "
+                  << vertexShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!geometryShader.compileSourceFile(geometryShaderPath.c_str()))
     {
-        cout << geometryShader.log().toStdString() << " asd\n";
+        std::cerr << "Geometry shader compilation failed (" << geometryShaderPath << "): "
+                  << geometryShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!fragmentShader.compileSourceFile(fragmentShaderPath.c_str()))
     {
-        cout << fragmentShader.log().toStdString() << " asd\n";
+        std::cerr << "Fragment shader compilation failed (" << fragmentShaderPath << "): "
+                  << fragmentShader.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&vertexShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&geometryShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.addShader(&fragmentShader))
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
 
     if (!shaderProgramm_.link())
     {
-        cout << shaderProgramm_.log().toStdString() << " Shader compile programm problem\n";
+        std::cerr << "Shader program link failed: " << shaderProgramm_.log().toStdString() << '\n';
+        return false;
     }
     return true;
 }
 
 void GlSimulation::readBodiesFromJson(std::string jsonName)
 {
-    pt ::ptree BodyList;
+    pt::ptree bodyList;
+    read_json(jsonName, bodyList);
 
-    try
+    const auto bodies = bodyList.get_child_optional("bodies");
+    if (!bodies)
+        throw std::runtime_error("BodiesList.json does not contain a 'bodies' array");
+
+    for (const auto &body : *bodies)
     {
-        read_json(jsonName, BodyList);
-    }
-    catch (pt ::json_parser_error &e)
-    {
-        std ::cout << "Failed to parse the json string.\n"
-                   << e.what();
-        throw;
-    }
-    catch (...)
-    {
-        std ::cout << "Failed !!!\n";
-        throw;
-    }
+        const auto name = body.second.get_optional<std::string>("name");
+        const auto configuredPath = body.second.get_optional<std::string>("jsonPath");
+        if (!name || name->empty() || !configuredPath || configuredPath->empty())
+            throw std::runtime_error("Each body entry must contain non-empty 'name' and 'jsonPath' fields");
 
-    auto BodiesIt = BodyList.find("bodies");
-
-    for (auto &body : BodiesIt->second)
-    {
-        auto &elem = body.second;
-
-        auto nameIt = elem.find("name");
-        auto jsonPathIt = elem.find("jsonPath");
-
-        if (
-            nameIt == elem.not_found() || jsonPathIt == elem.not_found())
-            throw;
-
-        Body newElement(context(), jsonPathIt->second.data(), nameIt->second.data());
+        const std::filesystem::path settingsFile(*configuredPath);
+        Body newElement(context(), resourcePath(std::filesystem::path("settings") / settingsFile.filename()), *name);
         _world->_bodies.emplace_back(std::move(newElement));
     }
+
+    if (_world->_bodies.empty())
+        throw std::runtime_error("BodiesList.json contains no bodies");
 }
 
 void GlSimulation::readSettings(std::string jsonName)

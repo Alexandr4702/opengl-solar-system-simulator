@@ -94,6 +94,7 @@ private:
 
     std::thread _paintThreadHandle;
     std::atomic<bool> _isPaintThreadRun = true;
+    bool _renderingReady = false;
 
     // Just bool because i don't see any bad consequnes.
     std::unordered_map<int, bool> _PressedKey;

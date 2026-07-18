@@ -111,7 +111,8 @@ void ShadowMapFBO::resize(int WindowWidth, int WindowHeight)
     if (Status != GL_FRAMEBUFFER_COMPLETE)
     {
         printf("FB error, status: 0x%x\n", Status);
-        // return false;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return;
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -161,7 +162,8 @@ bool CascadedShadowMapFBO::Init(unsigned int WindowWidth, unsigned int WindowHei
     if (Status != GL_FRAMEBUFFER_COMPLETE)
     {
         printf("FB error, status: 0x%x\n", Status);
-        // return false;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return false;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return true;

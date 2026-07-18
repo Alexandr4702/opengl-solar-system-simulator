@@ -33,6 +33,10 @@ target_include_directories(Qt-opengl-phys-enige PRIVATE
     ${ASSIMP_INCLUDE_DIR}
 )
 
+target_compile_definitions(Qt-opengl-phys-enige PRIVATE
+    SOLAR_SYSTEM_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+)
+
 target_link_libraries(Qt-opengl-phys-enige
     PRIVATE
         Qt6::Widgets
