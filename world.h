@@ -14,6 +14,7 @@
 #include <eigen/Eigen/Geometry>
 #include <thread>
 #include "simulation_types.h"
+#include "collision/collision_pipeline.h"
 
 /*
 @brief Class that contains bodies and performs the world evolution calculation.
@@ -29,6 +30,7 @@ public:
     void setTimeScale(double scale);
     double getTimeScale() const;
     BodyId addBody(double mass, const BodyState &initialState);
+    void setCollisionPipeline(std::unique_ptr<collision::ICollisionPipeline> pipeline);
     std::size_t bodyCount() const;
     std::shared_ptr<const Snapshot> snapshot() const;
 
@@ -39,6 +41,7 @@ private:
     void publishSnapshot();
     std::vector<SimulationBody> _bodies;
     std::shared_ptr<const Snapshot> _publishedSnapshot;
+    std::unique_ptr<collision::ICollisionPipeline> _collisionPipeline;
     BodyId _nextBodyId = 1;
     std::thread _calculatingThread;
     std::atomic<bool> _isPaintThreadRun = true;

@@ -38,6 +38,13 @@ BodyId World::addBody(double mass, const BodyState &initialState)
     return id;
 }
 
+void World::setCollisionPipeline(std::unique_ptr<collision::ICollisionPipeline> pipeline)
+{
+    if (_started.load(std::memory_order_acquire))
+        throw std::logic_error("Collision pipeline must be configured before the simulation starts");
+    _collisionPipeline = std::move(pipeline);
+}
+
 std::size_t World::bodyCount() const
 {
     return _bodies.size();
@@ -151,6 +158,26 @@ bool World::calcForcesAccelrations(double stepDt)
     }
 
     constexpr double minDistanceSquared = 1.0e-18;
+    if (_collisionPipeline)
+    {
+        const std::vector<collision::BodyForce> collisionForces =
+            _collisionPipeline->computeForces(_bodies, stepDt);
+        std::unordered_map<BodyId, std::size_t> bodyIndices;
+        bodyIndices.reserve(_bodies.size());
+        for (std::size_t index = 0; index < _bodies.size(); ++index)
+            bodyIndices.emplace(_bodies[index].id, index);
+
+        for (const collision::BodyForce &bodyForce : collisionForces)
+        {
+            const auto bodyIndex = bodyIndices.find(bodyForce.bodyId);
+            if (bodyIndex == bodyIndices.end() || !bodyForce.force.allFinite() ||
+                !bodyForce.torque.allFinite())
+                return false;
+            states[bodyIndex->second].force += bodyForce.force;
+            states[bodyIndex->second].torque += bodyForce.torque;
+        }
+    }
+
     for (std::size_t i = 0; i < states.size(); ++i)
     {
         for (std::size_t j = i + 1; j < states.size(); ++j)

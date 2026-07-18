@@ -110,6 +110,70 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     const std::filesystem::path modelPath =
         (bodyConfigPath.parent_path() / modelPathIt->second.data()).lexically_normal();
 
+    collisionSurface.localScale = physicalScale;
+    collisionSurface.source = collision::ModelMeshSource{modelPath, {}};
+    if (const auto collisionConfig = SettingsTree.get_child_optional("collision"))
+    {
+        collisionSurface.material.friction =
+            collisionConfig->get("material.friction", collisionSurface.material.friction);
+        collisionSurface.material.restitution =
+            collisionConfig->get("material.restitution", collisionSurface.material.restitution);
+        collisionSurface.cooking.weldTolerance =
+            collisionConfig->get("cooking.weldTolerance", collisionSurface.cooking.weldTolerance);
+        collisionSurface.cooking.rejectNonManifold =
+            collisionConfig->get("cooking.rejectNonManifold", true);
+        collisionSurface.cooking.rejectSelfIntersections =
+            collisionConfig->get("cooking.rejectSelfIntersections", true);
+
+        if (const auto surface = collisionConfig->get_child_optional("surface"))
+        {
+            const std::string sourceType = surface->get("type", "modelMesh");
+            const auto resolveAsset = [&bodyConfigPath](const std::string &path) {
+                return (bodyConfigPath.parent_path() / path).lexically_normal();
+            };
+
+            if (sourceType == "modelMesh")
+            {
+                const std::filesystem::path collisionModelPath = surface->get_optional<std::string>("path")
+                    ? resolveAsset(surface->get<std::string>("path"))
+                    : modelPath;
+                collisionSurface.source = collision::ModelMeshSource{
+                    collisionModelPath, surface->get("meshName", std::string{})};
+            }
+            else if (sourceType == "sphericalHeightMap")
+            {
+                collisionSurface.source = collision::SphericalHeightMapSource{
+                    resolveAsset(surface->get<std::string>("path")),
+                    surface->get<double>("baseRadius"),
+                    surface->get("heightScale", 1.0),
+                    surface->get("longitudeSamples", std::size_t{0}),
+                    surface->get("latitudeSamples", std::size_t{0})};
+            }
+            else if (sourceType == "planarHeightMap")
+            {
+                Eigen::Vector2d physicalSize = Eigen::Vector2d::Ones();
+                if (const auto size = surface->get_child_optional("physicalSize");
+                    size && size->size() == 2)
+                {
+                    physicalSize.x() = size->begin()->second.get_value<double>();
+                    physicalSize.y() = std::next(size->begin())->second.get_value<double>();
+                }
+                collisionSurface.source = collision::PlanarHeightMapSource{
+                    resolveAsset(surface->get<std::string>("path")),
+                    physicalSize,
+                    surface->get("heightScale", 1.0),
+                    surface->get("bottomLevel", 0.0),
+                    surface->get("xSamples", std::size_t{0}),
+                    surface->get("ySamples", std::size_t{0})};
+            }
+            else
+            {
+                throw std::runtime_error("Unknown collision surface type '" +
+                                         sourceType + "' in " + filename);
+            }
+        }
+    }
+
     if (!ImportModel(modelPath.string()))
         throw std::runtime_error("Unable to import model: " + modelPath.string());
 }
@@ -123,6 +187,7 @@ Body::Body(Body &&body) noexcept
     m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
     role = body.role;
+    collisionSurface = std::move(body.collisionSurface);
     name = std::move(body.name);
 
     ctx = body.ctx;
@@ -138,6 +203,7 @@ Body &Body::operator=(Body &&body) noexcept
     m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
     role = body.role;
+    collisionSurface = std::move(body.collisionSurface);
     name = std::move(body.name);
 
     ctx = body.ctx;

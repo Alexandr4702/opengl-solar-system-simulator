@@ -24,8 +24,16 @@ set(PROJECT_SOURCES
 
 add_library(simulation_core STATIC
     world.cpp
+    collision/collision_pipeline.cpp
     world.h
     simulation_types.h
+    collision/collision_types.h
+    collision/surface_description.h
+    collision/mesh_cooking.h
+    collision/collision_detector.h
+    collision/collision_shape.h
+    collision/broad_phase.h
+    collision/collision_pipeline.h
 )
 set_target_properties(simulation_core PROPERTIES AUTOMOC OFF)
 target_include_directories(simulation_core PUBLIC

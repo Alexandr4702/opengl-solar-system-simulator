@@ -13,6 +13,9 @@ namespace po = boost::program_options;
 GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
 {
     _world = std::make_shared<World>();
+    auto collisionPipeline = std::make_unique<collision::CollisionPipeline>();
+    _collisionPipeline = collisionPipeline.get();
+    _world->setCollisionPipeline(std::move(collisionPipeline));
     _resourceRoot = std::filesystem::path(QCoreApplication::applicationDirPath().toStdString()) /
                     "resources";
     try
@@ -537,6 +540,7 @@ void GlSimulation::readBodiesFromJson(std::string jsonName)
         Body newElement(context(), bodyPath.string(), nameIt->second.data());
         const BodyId bodyId = _world->addBody(
             newElement.getMass(), newElement.getBodyKinematicParametrs());
+        _collisionPipeline->registerSurface(bodyId, newElement.getCollisionSurface());
         _renderBodies.emplace_back(std::move(newElement));
         _renderBodyIds.push_back(bodyId);
     }

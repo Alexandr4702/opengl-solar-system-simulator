@@ -32,6 +32,7 @@
 
 #include "camera.h"
 #include "simulation_types.h"
+#include "collision/surface_description.h"
 
 class Material : public QOpenGLFunctions
 {
@@ -377,6 +378,10 @@ public:
           return name;
      }
      Role getRole() const { return role; }
+     const collision::CollisionSurfaceDescription &getCollisionSurface() const
+     {
+          return collisionSurface;
+     }
 
      const double &getMass() const { return mass; }
 
@@ -391,6 +396,7 @@ private:
      double mass = 0.0;
      std::string name;
      Role role = Role::Planet;
+     collision::CollisionSurfaceDescription collisionSurface;
 
      Eigen::Vector3d scale = {1, 1, 1};
 

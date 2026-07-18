@@ -78,6 +78,7 @@ private:
     bool _rendererReady = false;
 
     std::shared_ptr<World> _world;
+    collision::ICollisionPipeline *_collisionPipeline = nullptr;
     std::vector<Body> _renderBodies;
     std::vector<BodyId> _renderBodyIds;
     std::filesystem::path _resourceRoot;
