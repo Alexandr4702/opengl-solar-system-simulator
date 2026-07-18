@@ -35,7 +35,9 @@
 class Material : public QOpenGLFunctions
 {
 public:
-     Material(QOpenGLContext *ctx_, aiMaterial *mat, const std::string pathToTextureFolder) : QOpenGLFunctions(ctx_), m_ctx(ctx_), m_name(mat->GetName().data)
+     Material(QOpenGLContext *ctx_, aiMaterial *mat, const aiScene *scene,
+              const std::string &pathToTextureFolder)
+         : QOpenGLFunctions(ctx_), m_ctx(ctx_), m_name(mat->GetName().data)
      {
           aiColor3D color(0.f, 0.f, 0.f);
           float val;
@@ -63,9 +65,7 @@ public:
 
           if (mat->GetTexture(aiTextureType_DIFFUSE, 0, &texture_path, NULL, &texture_index) == aiReturn_SUCCESS)
           {
-               std::string path_to_texture(texture_path.data);
-               path_to_texture = pathToTextureFolder + "/" + path_to_texture;
-               m_raw_ColorTexture = QImage(path_to_texture.c_str());
+               m_raw_ColorTexture = loadTextureImage(scene, texture_path, pathToTextureFolder);
                if (m_raw_ColorTexture.isNull())
                {
                     std::cout << "Cannot open texture\n";
@@ -82,9 +82,7 @@ public:
 
           if (mat->GetTexture(aiTextureType_HEIGHT, 0, &texture_path, NULL, &texture_index) == aiReturn_SUCCESS)
           {
-               std::string path_to_texture(texture_path.data);
-               path_to_texture = pathToTextureFolder + "/" + path_to_texture;
-               m_raw_BumpTexture = QImage(path_to_texture.c_str());
+               m_raw_BumpTexture = loadTextureImage(scene, texture_path, pathToTextureFolder);
                if (m_raw_BumpTexture.isNull())
                {
                     std::cout << "Cannot open texture\n";
@@ -173,6 +171,33 @@ public:
      }
 
 private:
+     static QImage loadTextureImage(const aiScene *scene, const aiString &texturePath,
+                                    const std::string &textureFolder)
+     {
+          if (scene != nullptr)
+          {
+               if (const aiTexture *embedded = scene->GetEmbeddedTexture(texturePath.C_Str()))
+               {
+                    if (embedded->mHeight == 0)
+                    {
+                         return QImage::fromData(
+                             reinterpret_cast<const uchar *>(embedded->pcData),
+                             static_cast<int>(embedded->mWidth));
+                    }
+
+                    return QImage(reinterpret_cast<const uchar *>(embedded->pcData),
+                                  static_cast<int>(embedded->mWidth),
+                                  static_cast<int>(embedded->mHeight),
+                                  QImage::Format_ARGB32)
+                        .copy();
+               }
+          }
+
+          const std::filesystem::path externalPath =
+              std::filesystem::path(textureFolder) / texturePath.C_Str();
+          return QImage(externalPath.string().c_str());
+     }
+
      QOpenGLContext *m_ctx;
      std::string m_name;
 

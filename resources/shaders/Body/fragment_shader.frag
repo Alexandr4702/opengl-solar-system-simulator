@@ -149,6 +149,8 @@ void main()
 {
     vec3 lightColor = {1, 1, 1};
     vec4 temp = texture(colorTexture, to_fs.v_texcoord);
+    if (temp.a < 0.05)
+        discard;
 
     if (isLightSource)
     {
@@ -164,6 +166,7 @@ void main()
     texture_properties.shininess = shininess;
 
     fragColor = calcLight(to_fs.normal, LightPosition, to_fs.positionWorld.xyz, lightColor, camPosition, texture_properties);
+    fragColor.a = temp.a;
     // fragColor = vec4(to_fs.posProjected.z, to_fs.posProjected.z, to_fs.posProjected.z, 1);
     // fragColor = texture(shadowMap, to_fs.v_texcoord);
     // fragColor = to_fs.lightPos;

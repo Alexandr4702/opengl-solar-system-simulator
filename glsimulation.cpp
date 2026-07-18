@@ -133,6 +133,8 @@ void GlSimulation::initializeGL()
     glClearColor(0.0f, 0.0f, 0.0f, 0.f);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     _world->StartSimulations();
     _paintThreadHandle = std::thread(&GlSimulation::paintThreadfoo, this);

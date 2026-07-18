@@ -280,6 +280,7 @@ bool Body::ImportModel(std::string pFile)
     {
         materials.push_back(std::make_shared<Material>(ctx,
                                                        scene_->mMaterials[i],
+                                                       scene_,
                                                        path_to_file.parent_path().string()));
     }
 
