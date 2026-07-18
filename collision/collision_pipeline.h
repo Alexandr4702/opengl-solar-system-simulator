@@ -18,8 +18,6 @@ public:
         const std::vector<SimulationBody> &bodies, double stepDt) = 0;
 };
 
-// Pipeline wiring only. Mesh generation, overlap detection and contact-force
-// generation are deliberately left as TODO implementations.
 class CollisionPipeline final : public ICollisionPipeline
 {
 public:

@@ -153,6 +153,7 @@ bool World::calcForcesAccelrations(double stepDt)
     {
         states.push_back(body.state);
         states.back().force = Eigen::Vector3d::Zero();
+        states.back().torque = Eigen::Vector3d::Zero();
     }
 
     constexpr double minDistanceSquared = 1.0e-18;
@@ -203,7 +204,11 @@ bool World::calcForcesAccelrations(double stepDt)
             return false;
 
         states[i].acceleration = states[i].force / mass;
-        if (!states[i].acceleration.allFinite())
+        // Until per-body inertia tensors are part of SimulationBody, mass is a
+        // conservative scalar approximation for angular response.
+        states[i].angularAcceleration = states[i].torque / mass;
+        if (!states[i].acceleration.allFinite() ||
+            !states[i].angularAcceleration.allFinite())
             return false;
 
         _bodies[i].state = std::move(states[i]);

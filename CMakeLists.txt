@@ -25,6 +25,7 @@ set(PROJECT_SOURCES
 add_library(simulation_core STATIC
     world.cpp
     collision/collision_pipeline.cpp
+    collision/simple_collision.cpp
     world.h
     simulation_types.h
     collision/collision_types.h
@@ -34,12 +35,15 @@ add_library(simulation_core STATIC
     collision/collision_shape.h
     collision/broad_phase.h
     collision/collision_pipeline.h
+    collision/simple_collision.h
 )
 set_target_properties(simulation_core PROPERTIES AUTOMOC OFF)
 target_include_directories(simulation_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/eigen
 )
+target_include_directories(simulation_core PRIVATE ${ASSIMP_INCLUDE_DIR})
+target_link_libraries(simulation_core PUBLIC ${ASSIMP_LIBRARY})
 
 add_executable(Qt-opengl-phys-enige
     ${PROJECT_SOURCES}
@@ -65,7 +69,9 @@ target_compile_definitions(Qt-opengl-phys-enige PRIVATE
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND
    CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|amd64|x86_64")
-    target_compile_options(Qt-opengl-phys-enige PRIVATE
+    # Eigen's alignment and ABI depend on the enabled SIMD instruction set.
+    # Keep the flags public because BodyState crosses the simulation_core ABI.
+    target_compile_options(simulation_core PUBLIC
         $<$<CONFIG:Release>:-mavx2;-mfma>
     )
 endif()
@@ -85,5 +91,8 @@ if(BUILD_TESTING)
     add_executable(simulation_core_tests tests/simulation_core_tests.cpp)
     set_target_properties(simulation_core_tests PROPERTIES AUTOMOC OFF)
     target_link_libraries(simulation_core_tests PRIVATE simulation_core)
+    target_compile_definitions(simulation_core_tests PRIVATE
+        TEST_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+    )
     add_test(NAME simulation_core_tests COMMAND simulation_core_tests)
 endif()

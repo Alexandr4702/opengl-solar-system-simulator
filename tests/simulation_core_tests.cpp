@@ -1,4 +1,5 @@
 #include "world.h"
+#include "collision/simple_collision.h"
 
 #include <cassert>
 #include <cmath>
@@ -6,7 +7,16 @@
 #include <thread>
 #include <chrono>
 #include <atomic>
+#include <filesystem>
+#include <iostream>
 #include <memory>
+
+#include <boost/property_tree/json_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
+
+#ifndef TEST_RESOURCE_DIR
+#define TEST_RESOURCE_DIR "../resources"
+#endif
 
 namespace
 {
@@ -36,6 +46,24 @@ public:
     }
 
     int calls = 0;
+};
+
+class UnitSphereMeshCooker final : public collision::IMeshCooker
+{
+public:
+    collision::CookedTriangleMeshPtr cook(
+        const collision::CollisionSurfaceDescription &description) override
+    {
+        auto mesh = std::make_shared<collision::CookedTriangleMesh>();
+        const double radius = description.localScale.cwiseAbs().maxCoeff();
+        mesh->localBounds.minimum = Eigen::Vector3d::Constant(-radius);
+        mesh->localBounds.maximum = Eigen::Vector3d::Constant(radius);
+        mesh->boundingRadius = radius;
+        mesh->vertices = {{-radius, 0.0, 0.0}, {radius, 0.0, 0.0},
+                          {0.0, radius, 0.0}};
+        mesh->triangles = {{0, 1, 2}};
+        return mesh;
+    }
 };
 
 class RecordingCollisionDetector final : public collision::ICollisionDetector
@@ -77,6 +105,164 @@ int main()
         assert(detectorObserver->hasMesh);
         pipeline.computeForces({}, 0.1);
         assert(detectorObserver->detectCalls == 1);
+    }
+
+    {
+        collision::SweepAndPruneBroadPhase broadPhase;
+        broadPhase.rebuild({
+            {1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}}, {}},
+            {2, {{0.5, -1.0, -1.0}, {2.5, 1.0, 1.0}}, {}},
+            {3, {{5.0, -1.0, -1.0}, {6.0, 1.0, 1.0}}, {}}});
+        const auto pairs = broadPhase.computePotentialPairs();
+        assert(pairs.size() == 1);
+        assert(pairs.front().first == 1 && pairs.front().second == 2);
+    }
+
+    {
+        collision::AssimpMeshCooker cooker;
+        collision::CollisionSurfaceDescription surface;
+        surface.source = collision::ModelMeshSource{
+            std::filesystem::path(TEST_RESOURCE_DIR) / "models/Cube/Cube.obj", {}};
+        surface.localScale = {2.0, 1.0, 0.5};
+        const auto mesh = cooker.cook(surface);
+        assert(mesh);
+        assert(!mesh->vertices.empty());
+        assert(!mesh->triangles.empty());
+        assert(mesh->boundingRadius > 0.0);
+        assert(mesh->localBounds.minimum.allFinite());
+        assert(mesh->localBounds.maximum.allFinite());
+    }
+
+    {
+        namespace pt = boost::property_tree;
+        const std::filesystem::path settingsRoot =
+            std::filesystem::path(TEST_RESOURCE_DIR) / "settings";
+        pt::ptree bodyList;
+        pt::read_json((settingsRoot / "BodiesList.json").string(), bodyList);
+        collision::AssimpMeshCooker cooker;
+        collision::BoundingSphereCollisionDetector detector;
+        std::vector<SimulationBody> configuredBodies;
+        BodyId configuredBodyId = 1;
+        for (const auto &bodyEntry : bodyList.get_child("bodies"))
+        {
+            const std::filesystem::path settingsPath =
+                settingsRoot / bodyEntry.second.get<std::string>("jsonPath");
+            pt::ptree bodySettings;
+            pt::read_json(settingsPath.string(), bodySettings);
+
+            Eigen::Vector3d scale;
+            auto scaleValue = bodySettings.get_child("scale").begin();
+            for (Eigen::Index index = 0; index < 3; ++index, ++scaleValue)
+                scale[index] = scaleValue->second.get_value<double>();
+
+            collision::CollisionSurfaceDescription surface;
+            surface.localScale = scale;
+            surface.source = collision::ModelMeshSource{
+                (settingsPath.parent_path() /
+                 bodySettings.get<std::string>("modelPath"))
+                    .lexically_normal(),
+                {}};
+            const auto mesh = cooker.cook(surface);
+            assert(mesh && mesh->boundingRadius > 0.0);
+            detector.registerGeometry(
+                {configuredBodyId, mesh, surface.material});
+
+            SimulationBody body;
+            body.id = configuredBodyId++;
+            body.mass = bodySettings.get<double>("mass");
+            const auto readVector = [&bodySettings](const char *key) {
+                Eigen::Vector3d result;
+                auto value = bodySettings.get_child(key).begin();
+                for (Eigen::Index index = 0; index < 3; ++index, ++value)
+                    result[index] = value->second.get_value<double>();
+                return result;
+            };
+            body.state.postition = readVector("position");
+            body.state.velocity = readVector("velocity");
+            configuredBodies.push_back(body);
+        }
+        const auto initialOverlaps = detector.detectOverlaps(configuredBodies, 1.0);
+        for (const auto &overlap : initialOverlaps)
+            std::cerr << "Unexpected initial collision: " << overlap.firstBody
+                      << " / " << overlap.secondBody << '\n';
+        assert(initialOverlaps.empty());
+    }
+
+    {
+        auto cooker = std::make_unique<UnitSphereMeshCooker>();
+        auto detector =
+            std::make_unique<collision::BoundingSphereCollisionDetector>();
+        collision::CollisionPipeline pipeline(std::move(cooker),
+                                              std::move(detector));
+
+        collision::CollisionSurfaceDescription surface;
+        surface.localScale = Eigen::Vector3d::Ones();
+        surface.material.restitution = 1.0;
+        surface.material.friction = 0.0;
+        pipeline.registerSurface(1, surface);
+        pipeline.registerSurface(2, surface);
+
+        SimulationBody first;
+        first.id = 1;
+        first.mass = 1.0;
+        first.state.postition = {-0.75, 0.0, 0.0};
+        first.state.velocity = {1.0, 0.0, 0.0};
+        SimulationBody second;
+        second.id = 2;
+        second.mass = 1.0;
+        second.state.postition = {0.75, 0.0, 0.0};
+        second.state.velocity = {-1.0, 0.0, 0.0};
+
+        const auto overlapForces =
+            pipeline.computeForces({first, second}, 0.1);
+        assert(overlapForces.size() == 2);
+        assert(overlapForces[0].bodyId == 1);
+        assert(overlapForces[1].bodyId == 2);
+        assert(overlapForces[0].force.x() < 0.0);
+        assert(overlapForces[1].force.x() > 0.0);
+        assert((overlapForces[0].force + overlapForces[1].force).norm() < 1.0e-12);
+
+        first.state.postition = {-3.0, 0.0, 0.0};
+        second.state.postition = {3.0, 0.0, 0.0};
+        first.state.velocity = {4.0, 0.0, 0.0};
+        second.state.velocity = {-4.0, 0.0, 0.0};
+        const auto sweptForces = pipeline.computeForces({first, second}, 1.0);
+        assert(sweptForces.size() == 2);
+
+        first.state.velocity.setZero();
+        second.state.velocity.setZero();
+        const auto separatedForces =
+            pipeline.computeForces({first, second}, 0.1);
+        assert(separatedForces.empty());
+    }
+
+    {
+        World collisionWorld;
+        BodyState firstState;
+        firstState.postition = {-0.75, 0.0, 0.0};
+        firstState.velocity = {1.0, 0.0, 0.0};
+        BodyState secondState;
+        secondState.postition = {0.75, 0.0, 0.0};
+        secondState.velocity = {-1.0, 0.0, 0.0};
+        const BodyId firstId = collisionWorld.addBody(1.0, firstState);
+        const BodyId secondId = collisionWorld.addBody(1.0, secondState);
+
+        auto pipeline = std::make_unique<collision::CollisionPipeline>(
+            std::make_unique<UnitSphereMeshCooker>(),
+            std::make_unique<collision::BoundingSphereCollisionDetector>());
+        collision::CollisionSurfaceDescription surface;
+        surface.material.restitution = 1.0;
+        surface.material.friction = 0.0;
+        pipeline->registerSurface(firstId, surface);
+        pipeline->registerSurface(secondId, surface);
+        collisionWorld.setCollisionPipeline(std::move(pipeline));
+        collisionWorld.StartSimulations();
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+
+        const auto snapshot = collisionWorld.snapshot();
+        assert(snapshot->size() == 2);
+        assert((*snapshot)[0].state.velocity.x() < 0.0);
+        assert((*snapshot)[1].state.velocity.x() > 0.0);
     }
 
     World world;
