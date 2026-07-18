@@ -8,7 +8,7 @@ Camera::Camera()
 
 void Camera::setProjetionMatrix(Eigen::Matrix4d mat)
 {
-    mtx.lock();
+    std::scoped_lock guard(mtx);
     projectiveMatrix = mat;
 }
 
