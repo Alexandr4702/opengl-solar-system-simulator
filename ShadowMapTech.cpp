@@ -30,7 +30,7 @@ bool ShadowMapFBO::Init(unsigned int Width, unsigned int Height, bool ForPCF)
     // Create the depth buffer
     glGenTextures(1, &m_shadowMap);
     glBindTexture(GL_TEXTURE_2D, m_shadowMap);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, Width, Height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, Width, Height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
 
     GLint FilterType = ForPCF ? GL_LINEAR : GL_NEAREST;
 
@@ -87,7 +87,7 @@ void ShadowMapFBO::resize(int WindowWidth, int WindowHeight)
 
     glGenTextures(1, &m_shadowMap);
     glBindTexture(GL_TEXTURE_2D, m_shadowMap);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, m_width, m_height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, m_width, m_height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
 
     GLint FilterType = ForPCF ? GL_LINEAR : GL_NEAREST;
 
@@ -111,7 +111,8 @@ void ShadowMapFBO::resize(int WindowWidth, int WindowHeight)
     if (Status != GL_FRAMEBUFFER_COMPLETE)
     {
         printf("FB error, status: 0x%x\n", Status);
-        // return false;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return;
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

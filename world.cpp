@@ -71,8 +71,6 @@ double World::getTimeScale() const
 void World::calculatingThread()
 {
     using namespace std::literals::chrono_literals;
-    using namespace std;
-    using namespace Eigen;
 
     while (_isPaintThreadRun.load(std::memory_order_relaxed))
     {

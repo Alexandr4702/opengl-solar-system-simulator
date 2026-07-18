@@ -16,6 +16,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 class ShadowMapFBO : public QOpenGLFunctions
 {
@@ -31,8 +32,8 @@ public:
 private:
     uint m_width = 0;
     uint m_height = 0;
-    GLuint m_fbo;
-    GLuint m_shadowMap;
+    GLuint m_fbo = 0;
+    GLuint m_shadowMap = 0;
 };
 
 class CascadedShadowMapFBO : public QOpenGLExtraFunctions
@@ -51,9 +52,10 @@ public:
     bool resize(int WindowWidth, int WindowHeight);
 
 private:
-    GLuint m_depthMapFBO;
-    GLuint m_depthCubemap;
-    uint32_t m_width, m_height;
+    GLuint m_depthMapFBO = 0;
+    GLuint m_depthCubemap = 0;
+    uint32_t m_width = 0;
+    uint32_t m_height = 0;
 };
 
 class ShadowMapTech : public QOpenGLFunctions
@@ -65,7 +67,8 @@ public:
 
     bool Init(unsigned int Width, unsigned int Height)
     {
-        _shadowMapFBO->Init(Width, Height);
+        if (!_shadowMapFBO->Init(Width, Height))
+            return false;
 
         _lightMatrixLocation = _shaderProgramTechMap.uniformLocation("light_matrix");
         _projectiveMatrixLocation = _shaderProgramTechMap.uniformLocation("projective_matrix");
@@ -141,7 +144,8 @@ public:
         _height = shadowMapSize;
         updateProjectionMatrices();
 
-        _shadowMapFBO->Init(_width, _height);
+        if (!_shadowMapFBO->Init(_width, _height))
+            return false;
 
         _far_planeLocation = _shaderProgramTechMap.uniformLocation("far_plane");
         _near_planeLocation = _shaderProgramTechMap.uniformLocation("near_plane");
@@ -152,15 +156,16 @@ public:
             _shadowMatrixesLocations[i] = _shaderProgramTechMap.uniformLocation(std::string("shadowMatrices[" + std::to_string(i) + "]").data());
         }
 
+        const bool missingShadowMatrix = std::any_of(
+            std::begin(_shadowMatrixesLocations), std::end(_shadowMatrixesLocations),
+            [](int location) { return location < 0; });
         if (_far_planeLocation < 0 ||
-            _lightPosLocation < 0)
+            _lightPosLocation < 0 || missingShadowMatrix)
         {
             std::cerr << "Unable to find location\n";
             return false;
         }
         return true;
-
-        return false;
     }
 
     void setMatrixes(Eigen::Matrix4f &lightMatrix, Eigen::Matrix4f &prjectiveMatrix)
@@ -174,6 +179,16 @@ public:
             return;
         _farPlane = farPlane;
         _nearPlane = nearPlane;
+        updateProjectionMatrices();
+    }
+
+    void setLightPosition(const Eigen::Vector3f &position)
+    {
+        const glm::vec3 updatedPosition(position.x(), position.y(), position.z());
+        if (glm::length(updatedPosition - _lightPos) < 1.0e-5f)
+            return;
+
+        _lightPos = updatedPosition;
         updateProjectionMatrices();
     }
 
@@ -213,6 +228,8 @@ public:
 
     void resize(int Width, int Height)
     {
+        (void)Width;
+        (void)Height;
         // _width = Width;
         // _height = Height;
         // _projectiveMatrix = glm::perspective(glm::radians(90.0f), static_cast<float>(_width) / static_cast<float>(_height), _nearPlane,  _farPlane);
@@ -224,12 +241,7 @@ public:
         // _sidesMatrixes[1] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3( 0.0f,  0.0f,  1.0f), glm::vec3(0.0f, -1.0f,  0.0f));
         // _sidesMatrixes[0] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3( 0.0f,  0.0f, -1.0f), glm::vec3(0.0f, -1.0f,  0.0f));
 
-        const unsigned int shadowMapSize = std::max(Width, Height);
-        if (shadowMapSize == _width && shadowMapSize == _height)
-            return;
-        _width = shadowMapSize;
-        _height = shadowMapSize;
-        _shadowMapFBO->resize(_width, _height);
+        // Shadow-map resolution is intentionally independent of the window size.
     }
     QOpenGLShaderProgram _shaderProgramTechMap;
     std::unique_ptr<CascadedShadowMapFBO> _shadowMapFBO;

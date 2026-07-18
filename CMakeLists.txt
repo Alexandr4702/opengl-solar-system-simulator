@@ -59,6 +59,17 @@ target_include_directories(Qt-opengl-phys-enige PRIVATE
     ${ASSIMP_INCLUDE_DIR}
 )
 
+target_compile_definitions(Qt-opengl-phys-enige PRIVATE
+    SOLAR_SYSTEM_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources"
+)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|amd64|x86_64")
+    target_compile_options(Qt-opengl-phys-enige PRIVATE
+        $<$<CONFIG:Release>:-mavx2;-mfma>
+    )
+endif()
+
 target_link_libraries(Qt-opengl-phys-enige
     PRIVATE
         Qt6::Widgets

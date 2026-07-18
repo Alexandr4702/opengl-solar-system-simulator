@@ -12,6 +12,10 @@
 
 namespace
 {
+constexpr int timeSliderZero = 501;
+constexpr int timeSliderMaximum = 2001;
+constexpr double timeSliderStepsPerDecade = 250.0;
+
 int logarithmicSliderValue(double scale, int zeroExponentValue, double stepsPerDecade,
                            int minimum, int maximum)
 {
@@ -35,7 +39,9 @@ Mainwindow::Mainwindow()
     const auto &initialScales = _simulation->initialScaleSettings();
     const int defaultTimeSliderValue = initialScales.time <= 0.0
                                            ? 0
-                                           : logarithmicSliderValue(initialScales.time, 501, 250.0, 1, 1501);
+                                           : logarithmicSliderValue(initialScales.time, timeSliderZero,
+                                                                    timeSliderStepsPerDecade, 1,
+                                                                    timeSliderMaximum);
     const int defaultDistanceSliderValue = logarithmicSliderValue(
         initialScales.orbitalDistance, 1000, 250.0, 0, 1000);
     const int defaultBodySliderValue = logarithmicSliderValue(initialScales.body, 250, 250.0, 0, 1000);
@@ -67,10 +73,13 @@ Mainwindow::Mainwindow()
     const auto timeControls = addSlider(QStringLiteral("Time Scale"));
     QSlider *timeSlider = timeControls.first;
     QLabel *timeValue = timeControls.second;
-    timeSlider->setRange(0, 1501);
+    timeSlider->setRange(0, timeSliderMaximum);
     timeSlider->setValue(defaultTimeSliderValue);
     connect(timeSlider, &QSlider::valueChanged, this, [this, timeValue](int value) {
-        const double scale = value == 0 ? 0.0 : std::pow(10.0, (value - 501) / 250.0);
+        const double scale = value == 0
+                                 ? 0.0
+                                 : std::pow(10.0, (value - timeSliderZero) /
+                                                      timeSliderStepsPerDecade);
         _simulation->setTimeScale(scale);
         timeValue->setText(value == 0 ? QStringLiteral("Paused")
                                       : QStringLiteral("%1×").arg(scale, 0, 'g', 4));
@@ -131,18 +140,35 @@ Mainwindow::Mainwindow()
     });
     controls->addWidget(resetCameraButton);
 
-    auto *resetScalesButton = new QPushButton(QStringLiteral("Reset Scales"), controlPanel);
-    connect(resetScalesButton, &QPushButton::clicked, this,
-            [timeSlider, distanceSlider, bodySlider, sunSlider, smallObjectSlider,
-             defaultTimeSliderValue, defaultDistanceSliderValue, defaultBodySliderValue,
-             defaultSunSliderValue, defaultSmallObjectSliderValue]() {
-                timeSlider->setValue(defaultTimeSliderValue);
-                distanceSlider->setValue(defaultDistanceSliderValue);
-                bodySlider->setValue(defaultBodySliderValue);
-                sunSlider->setValue(defaultSunSliderValue);
-                smallObjectSlider->setValue(defaultSmallObjectSliderValue);
+    auto *presetLabel = new QLabel(QStringLiteral("Scale Presets"), controlPanel);
+    controls->addWidget(presetLabel);
+
+    auto *presetButtons = new QHBoxLayout();
+    auto *overviewButton = new QPushButton(QStringLiteral("Overview"), controlPanel);
+    auto *realScaleButton = new QPushButton(QStringLiteral("Real Scale"), controlPanel);
+    overviewButton->setToolTip(
+        QStringLiteral("Compress orbits and enlarge planets for navigation"));
+    realScaleButton->setToolTip(
+        QStringLiteral("Preserve the real size ratio between the Sun and planets"));
+
+    connect(overviewButton, &QPushButton::clicked, this,
+            [distanceSlider, bodySlider, sunSlider, smallObjectSlider]() {
+                distanceSlider->setValue(logarithmicSliderValue(0.0002, 1000, 250.0, 0, 1000));
+                bodySlider->setValue(logarithmicSliderValue(1.0, 250, 250.0, 0, 1000));
+                sunSlider->setValue(logarithmicSliderValue(0.01, 500, 250.0, 0, 1000));
+                smallObjectSlider->setValue(logarithmicSliderValue(1.0, 400, 200.0, 0, 1200));
             });
-    controls->addWidget(resetScalesButton);
+    connect(realScaleButton, &QPushButton::clicked, this,
+            [distanceSlider, bodySlider, sunSlider, smallObjectSlider]() {
+                distanceSlider->setValue(logarithmicSliderValue(0.002, 1000, 250.0, 0, 1000));
+                bodySlider->setValue(logarithmicSliderValue(0.1, 250, 250.0, 0, 1000));
+                sunSlider->setValue(logarithmicSliderValue(0.1, 500, 250.0, 0, 1000));
+                smallObjectSlider->setValue(logarithmicSliderValue(1.0, 400, 200.0, 0, 1200));
+            });
+
+    presetButtons->addWidget(overviewButton);
+    presetButtons->addWidget(realScaleButton);
+    controls->addLayout(presetButtons);
 
     controls->addStretch(1);
     mainLayout->addWidget(controlPanel);

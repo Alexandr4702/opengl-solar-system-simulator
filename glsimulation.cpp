@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
@@ -9,6 +10,17 @@
 
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
+
+namespace
+{
+constexpr unsigned int GlobalShadowMapSize = 2048;
+constexpr unsigned int LocalShadowMapSize = 2048;
+constexpr float LocalShadowRadius = 250.0f;
+constexpr int GlobalShadowTextureUnit = 13;
+constexpr int LocalShadowTextureUnit = 12;
+constexpr float GlobalShadowTexelAngle =
+    (0.5f * static_cast<float>(M_PI)) / static_cast<float>(GlobalShadowMapSize);
+}
 
 GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
 {
@@ -26,6 +38,8 @@ GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
     {
         std::cerr << "Using built-in settings: " << error.what() << '\n';
         _cam.setTranslationCam(_initialCameraPosition);
+        _cam.setCamRotation(_initialCameraRotation);
+        _cam.setScaleCam(_initialCameraScale);
         setTimeScale(_initialScales.time);
         setDistanceScale(_initialScales.orbitalDistance);
         setBodyScale(_initialScales.body);
@@ -132,8 +146,10 @@ float GlSimulation::shadowFarPlane() const
 void GlSimulation::initializeGL()
 {
     initializeOpenGLFunctions();
+    _rendererReady = false;
 
     _shadowMapTechPtr = std::make_unique<PointShadowMapTech>(context());
+    _localShadowMapTechPtr = std::make_unique<ShadowMapTech>(context());
 
     const bool bodyShaderReady = createShaderProgramFromFiles(
         _shaderProgrammBody,
@@ -144,7 +160,11 @@ void GlSimulation::initializeGL()
         (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert").string(),
         (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom").string(),
         (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag").string());
-    if (!bodyShaderReady || !shadowShaderReady)
+    const bool localShadowShaderReady = createShaderProgramFromFiles(
+        _localShadowMapTechPtr->_shaderProgramTechMap,
+        (_resourceRoot / "shaders/shadowMapGenerator/shadow_map_vertex.vert").string(),
+        (_resourceRoot / "shaders/shadowMapGenerator/shadow_map_frag.frag").string());
+    if (!bodyShaderReady || !shadowShaderReady || !localShadowShaderReady)
     {
         std::cerr << "Renderer initialization stopped because a shader failed\n";
         return;
@@ -152,9 +172,15 @@ void GlSimulation::initializeGL()
 
     _shadowMapTechPtr->set_FarNear(0.01f, shadowFarPlane());
 
-    if (!_shadowMapTechPtr->Init(size().width(), size().height()))
+    if (!_shadowMapTechPtr->Init(GlobalShadowMapSize, GlobalShadowMapSize))
     {
         std::cerr << "Unable to initialize point shadow mapping\n";
+        return;
+    }
+
+    if (!_localShadowMapTechPtr->Init(LocalShadowMapSize, LocalShadowMapSize))
+    {
+        std::cerr << "Unable to initialize local directional shadow mapping\n";
         return;
     }
 
@@ -172,6 +198,8 @@ void GlSimulation::initializeGL()
     glClearColor(0.0f, 0.0f, 0.0f, 0.f);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     _rendererReady = true;
     _world->StartSimulations();
@@ -215,24 +243,89 @@ void GlSimulation::paintGL()
     LightTransform.translate(lightPosition);
     Eigen::Matrix4f lightMatrix = LightTransform.matrix();
 
-    //--- Creating shadow map
+    //--- Create the global point-light shadow map.
     const float currentShadowFarPlane = shadowFarPlane();
-    _shadowMapTechPtr->setLightPosition(
-        glm::vec3(lightPosition.x(), lightPosition.y(), lightPosition.z()));
+    _shadowMapTechPtr->setLightPosition(lightPosition);
     _shadowMapTechPtr->set_FarNear(0.01f, currentShadowFarPlane);
     _shadowMapTechPtr->prepeBeforeGeneratingShadowMap();
     _shadowMapTechPtr->setMatrixes(lightMatrix, projectMat);
 
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(2.0f, 4.0f);
     for (std::size_t index = 0; index < bodyCount; ++index)
     {
         if ((*snapshot)[index].id != _renderBodyIds[index])
             continue;
         Body &body = _renderBodies[index];
+        const double bodyRenderScale = renderScaleFor(body);
+        const double casterRadius = body.getRenderBoundingRadius(bodyRenderScale);
+        const double distanceFromLight =
+            ((*snapshot)[index].state.postition * _distanceScale -
+             lightPosition.cast<double>()).norm();
+        if (distanceFromLight > casterRadius &&
+            casterRadius / distanceFromLight < 0.75 * GlobalShadowTexelAngle)
+        {
+            continue;
+        }
         body.draw(_shadowMapTechPtr->_shaderProgramTechMap, (*snapshot)[index].state,
                   Body::RenderType::SHADOW,
-                  _distanceScale, renderScaleFor(body));
+                  _distanceScale, bodyRenderScale);
     }
-    // return;
+    glDisable(GL_POLYGON_OFFSET_FILL);
+
+    //--- Create a high-resolution directional map around the camera. Far from
+    // the Sun its rays are locally parallel; close to it the point cubemap is
+    // the more accurate representation and this pass is disabled.
+    const Eigen::Vector3f cameraToSun = lightPosition - camPos;
+    const bool localShadowEnabled = cameraToSun.norm() > 4.0f * LocalShadowRadius;
+    glm::mat4 localLightSpace(1.0f);
+    if (localShadowEnabled)
+    {
+        const glm::vec3 localCenter(camPos.x(), camPos.y(), camPos.z());
+        const glm::vec3 directionToSun = glm::normalize(glm::vec3(
+            cameraToSun.x(), cameraToSun.y(), cameraToSun.z()));
+        const glm::vec3 preferredUp(0.0f, 1.0f, 0.0f);
+        const glm::vec3 up = std::abs(glm::dot(directionToSun, preferredUp)) > 0.95f
+                                 ? glm::vec3(0.0f, 0.0f, 1.0f)
+                                 : preferredUp;
+        const glm::mat4 localLightView = glm::lookAt(
+            localCenter + directionToSun * (2.0f * LocalShadowRadius),
+            localCenter, up);
+        const glm::mat4 localLightProjection = glm::ortho(
+            -LocalShadowRadius, LocalShadowRadius,
+            -LocalShadowRadius, LocalShadowRadius,
+            0.1f, 4.0f * LocalShadowRadius);
+        localLightSpace = localLightProjection * localLightView;
+
+        Eigen::Matrix4f localView = Eigen::Map<const Eigen::Matrix4f>(
+            glm::value_ptr(localLightView));
+        Eigen::Matrix4f localProjection = Eigen::Map<const Eigen::Matrix4f>(
+            glm::value_ptr(localLightProjection));
+        _localShadowMapTechPtr->prepeBeforeGeneratingShadowMap();
+        _localShadowMapTechPtr->setMatrixes(localView, localProjection);
+
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(2.0f, 4.0f);
+        for (std::size_t index = 0; index < bodyCount; ++index)
+        {
+            if ((*snapshot)[index].id != _renderBodyIds[index])
+                continue;
+            Body &body = _renderBodies[index];
+            const double bodyRenderScale = renderScaleFor(body);
+            const double centerDistance =
+                ((*snapshot)[index].state.postition * _distanceScale -
+                 camPos.cast<double>()).norm();
+            if (centerDistance <= 2.0 * LocalShadowRadius +
+                                      body.getRenderBoundingRadius(bodyRenderScale))
+            {
+                body.draw(_localShadowMapTechPtr->_shaderProgramTechMap,
+                          (*snapshot)[index].state, Body::RenderType::SHADOW,
+                          _distanceScale, bodyRenderScale);
+            }
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
 
     //---Draw body
@@ -242,22 +335,37 @@ void GlSimulation::paintGL()
 
     //---Set Common Variable
     int shadowMapLocation = _shaderProgrammBody.uniformLocation("PointShadowMap");
-    int shadowMapTexutreUnit = 13;
     if (shadowMapLocation >= 0)
     {
-        glUniform1i(shadowMapLocation, shadowMapTexutreUnit);
-        _shadowMapTechPtr->_shadowMapFBO->BindForReading(GL_TEXTURE0 + shadowMapTexutreUnit);
+        glUniform1i(shadowMapLocation, GlobalShadowTextureUnit);
+        _shadowMapTechPtr->_shadowMapFBO->BindForReading(
+            GL_TEXTURE0 + GlobalShadowTextureUnit);
     }
+
+    const int localShadowMapLocation = _shaderProgrammBody.uniformLocation("LocalShadowMap");
+    _localShadowMapTechPtr->preapeforReadingShadowMap(
+        LocalShadowTextureUnit, localShadowMapLocation);
+
+    const int localLightSpaceLocation =
+        _shaderProgrammBody.uniformLocation("localLightSpaceMatrix");
+    if (localLightSpaceLocation >= 0)
+        glUniformMatrix4fv(localLightSpaceLocation, 1, GL_FALSE,
+                           glm::value_ptr(localLightSpace));
+
+    const int localShadowEnabledLocation =
+        _shaderProgrammBody.uniformLocation("localShadowEnabled");
+    if (localShadowEnabledLocation >= 0)
+        glUniform1i(localShadowEnabledLocation, localShadowEnabled ? 1 : 0);
+
+    const int lightPositionLocation = _shaderProgrammBody.uniformLocation("lightPosition");
+    if (lightPositionLocation >= 0)
+        glUniform3fv(lightPositionLocation, 1, lightPosition.data());
 
     int far_planeLocaction_BodyShader = _shaderProgrammBody.uniformLocation("far_plane");
     if (far_planeLocaction_BodyShader >= 0)
     {
         glUniform1f(far_planeLocaction_BodyShader, _cam.getCamParametrs().far_plane);
     }
-
-    const int lightPositionLocation = _shaderProgrammBody.uniformLocation("LightPosition");
-    if (lightPositionLocation >= 0)
-        glUniform3fv(lightPositionLocation, 1, lightPosition.data());
 
     int shadowFarPlaneLocation = _shaderProgrammBody.uniformLocation("shadowFarPlane");
     if (shadowFarPlaneLocation >= 0)
@@ -423,13 +531,15 @@ bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProg
 
     if (!vertexShader.compileSourceFile(vertesShaderPath.c_str()))
     {
-        std::cerr << vertexShader.log().toStdString() << '\n';
+        std::cerr << "Vertex shader compilation failed (" << vertesShaderPath << "): "
+                  << vertexShader.log().toStdString() << '\n';
         return false;
     }
 
     if (!fragmentShader.compileSourceFile(fragmentShaderPath.c_str()))
     {
-        std::cerr << fragmentShader.log().toStdString() << '\n';
+        std::cerr << "Fragment shader compilation failed (" << fragmentShaderPath << "): "
+                  << fragmentShader.log().toStdString() << '\n';
         return false;
     }
 
@@ -447,7 +557,7 @@ bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProg
 
     if (!shaderProgramm_.link())
     {
-        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        std::cerr << "Shader program link failed: " << shaderProgramm_.log().toStdString() << '\n';
         return false;
     }
     return true;
@@ -461,19 +571,22 @@ bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProg
 
     if (!vertexShader.compileSourceFile(vertesShaderPath.c_str()))
     {
-        std::cerr << vertexShader.log().toStdString() << '\n';
+        std::cerr << "Vertex shader compilation failed (" << vertesShaderPath << "): "
+                  << vertexShader.log().toStdString() << '\n';
         return false;
     }
 
     if (!geometryShader.compileSourceFile(geometryShaderPath.c_str()))
     {
-        std::cerr << geometryShader.log().toStdString() << '\n';
+        std::cerr << "Geometry shader compilation failed (" << geometryShaderPath << "): "
+                  << geometryShader.log().toStdString() << '\n';
         return false;
     }
 
     if (!fragmentShader.compileSourceFile(fragmentShaderPath.c_str()))
     {
-        std::cerr << fragmentShader.log().toStdString() << '\n';
+        std::cerr << "Fragment shader compilation failed (" << fragmentShaderPath << "): "
+                  << fragmentShader.log().toStdString() << '\n';
         return false;
     }
 
@@ -497,7 +610,7 @@ bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProg
 
     if (!shaderProgramm_.link())
     {
-        std::cerr << shaderProgramm_.log().toStdString() << '\n';
+        std::cerr << "Shader program link failed: " << shaderProgramm_.log().toStdString() << '\n';
         return false;
     }
     return true;
@@ -505,45 +618,32 @@ bool GlSimulation::createShaderProgramFromFiles(QOpenGLShaderProgram &shaderProg
 
 void GlSimulation::readBodiesFromJson(std::string jsonName)
 {
-    pt ::ptree BodyList;
+    pt::ptree bodyList;
+    read_json(jsonName, bodyList);
 
-    try
+    const auto bodies = bodyList.get_child_optional("bodies");
+    if (!bodies)
+        throw std::runtime_error("BodiesList.json does not contain a 'bodies' array");
+
+    for (const auto &body : *bodies)
     {
-        read_json(jsonName, BodyList);
-    }
-    catch (pt ::json_parser_error &e)
-    {
-        std ::cout << "Failed to parse the json string.\n"
-                   << e.what();
-        throw;
-    }
-    catch (...)
-    {
-        std ::cout << "Failed !!!\n";
-        throw;
-    }
-
-    auto BodiesIt = BodyList.find("bodies");
-
-    for (auto &body : BodiesIt->second)
-    {
-        auto &elem = body.second;
-
-        auto nameIt = elem.find("name");
-        auto jsonPathIt = elem.find("jsonPath");
-
-        if (nameIt == elem.not_found() || jsonPathIt == elem.not_found())
-            throw std::runtime_error("Body list entry is missing name or jsonPath");
+        const auto name = body.second.get_optional<std::string>("name");
+        const auto configuredPath = body.second.get_optional<std::string>("jsonPath");
+        if (!name || name->empty() || !configuredPath || configuredPath->empty())
+            throw std::runtime_error("Each body entry must contain non-empty 'name' and 'jsonPath' fields");
 
         const std::filesystem::path bodyPath =
-            (std::filesystem::path(jsonName).parent_path() / jsonPathIt->second.data()).lexically_normal();
-        Body newElement(context(), bodyPath.string(), nameIt->second.data());
+            (std::filesystem::path(jsonName).parent_path() / *configuredPath).lexically_normal();
+        Body newElement(context(), bodyPath.string(), *name);
         const BodyId bodyId = _world->addBody(
             newElement.getMass(), newElement.getBodyKinematicParametrs());
         _collisionPipeline->registerSurface(bodyId, newElement.getCollisionSurface());
         _renderBodies.emplace_back(std::move(newElement));
         _renderBodyIds.push_back(bodyId);
     }
+
+    if (_renderBodies.empty())
+        throw std::runtime_error("BodiesList.json contains no bodies");
 }
 
 void GlSimulation::readSettings(std::string jsonName)

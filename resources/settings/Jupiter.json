@@ -1,0 +1,14 @@
+{
+    "position": [-120313.306389372, 21214.4820546904, 0],
+    "velocity": [-0.0213545957585268, -0.121107930690618, 0],
+    "quaternion": [1.0, 0, 0, 0],
+    "angularVelocity": [0, 0.010552, 0],
+    "mass": 317.828133398301,
+    "role": "planet",
+    "shaderName": "PlanetShader",
+    "scale": [0.0219466331816041, 0.0219466331816041, 0.0219466331816041],
+    "type": "Planet",
+    "castsShadows": 1,
+    "modelPath": "../models/Jupiter/Jupiter.glb",
+    "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+}

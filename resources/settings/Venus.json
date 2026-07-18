@@ -1,0 +1,14 @@
+{
+    "position": [12009.9911412865, 12009.9911412865, 0],
+    "velocity": [-0.233216023421744, 0.233216023421744, 0],
+    "quaternion": [1.0, 0, 0, 0],
+    "angularVelocity": [0, -0.00001795, 0],
+    "mass": 0.814997513474956,
+    "role": "planet",
+    "shaderName": "PlanetShader",
+    "scale": [0.00189979595040025, 0.00189979595040025, 0.00189979595040025],
+    "type": "Planet",
+    "castsShadows": 1,
+    "modelPath": "../models/Venus/Venus.glb",
+    "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+}

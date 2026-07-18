@@ -1,0 +1,14 @@
+{
+    "position": [-12236.9140409168, 33620.6450112262, 0],
+    "velocity": [-0.213539356816393, -0.0777219697255168, 0],
+    "quaternion": [1.0, 0, 0, 0],
+    "angularVelocity": [0, 0.004430, 0],
+    "mass": 0.107446849480676,
+    "role": "planet",
+    "shaderName": "PlanetShader",
+    "scale": [0.00106404018207503, 0.00106404018207503, 0.00106404018207503],
+    "type": "Planet",
+    "castsShadows": 1,
+    "modelPath": "../models/Mars/Mars.glb",
+    "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+}

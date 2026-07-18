@@ -75,6 +75,7 @@ private:
     QOpenGLShaderProgram _shaderProgrammBody;
 
     std::unique_ptr<PointShadowMapTech> _shadowMapTechPtr;
+    std::unique_ptr<ShadowMapTech> _localShadowMapTechPtr;
     bool _rendererReady = false;
 
     std::shared_ptr<World> _world;

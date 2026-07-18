@@ -13,6 +13,26 @@
         "jsonPath": "Mercury.json"
     },
     {
+        "name": "Venus",
+        "jsonPath": "Venus.json"
+    },
+    {
+        "name": "Mars",
+        "jsonPath": "Mars.json"
+    },
+    {
+        "name": "Jupiter",
+        "jsonPath": "Jupiter.json"
+    },
+    {
+        "name": "Saturn",
+        "jsonPath": "Saturn.json"
+    },
+    {
+        "name": "Uranus",
+        "jsonPath": "Uranus.json"
+    },
+    {
         "name": "Moon",
         "jsonPath": "Moon.json"
     },

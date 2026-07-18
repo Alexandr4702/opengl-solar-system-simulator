@@ -1,5 +1,6 @@
 #include "body.h"
 
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -12,39 +13,25 @@ Body::Body(QOpenGLContext *context) : ctx(context)
 
 Body::Body(QOpenGLContext *context, std::string filename, std::string objectName) : ctx(context), name(objectName)
 {
-    pt ::ptree SettingsTree;
+    pt::ptree settingsTree;
+    read_json(filename, settingsTree);
 
-    try
-    {
-        read_json(filename, SettingsTree);
-    }
-    catch (pt ::json_parser_error &e)
-    {
-        std ::cout << "Failed to parse the json string.\n"
-                   << e.what();
-        throw;
-    }
-    catch (...)
-    {
-        std ::cout << "Failed !!!\n";
-        throw;
-    }
-    auto positionIt = SettingsTree.find("position");
-    auto velocityIt = SettingsTree.find("velocity");
-    auto quaternionIt = SettingsTree.find("quaternion");
-    auto angularVelocityIt = SettingsTree.find("angularVelocity");
-    auto massIt = SettingsTree.find("mass");
-    auto scaleIt = SettingsTree.find("scale");
-    auto visualScaleIt = SettingsTree.find("visualScale");
-    auto castsShadowsIt = SettingsTree.find("castsShadows");
-    auto modelPathIt = SettingsTree.find("modelPath");
-    auto roleIt = SettingsTree.find("role");
+    auto positionIt = settingsTree.find("position");
+    auto velocityIt = settingsTree.find("velocity");
+    auto quaternionIt = settingsTree.find("quaternion");
+    auto angularVelocityIt = settingsTree.find("angularVelocity");
+    auto massIt = settingsTree.find("mass");
+    auto scaleIt = settingsTree.find("scale");
+    auto visualScaleIt = settingsTree.find("visualScale");
+    auto castsShadowsIt = settingsTree.find("castsShadows");
+    auto modelPathIt = settingsTree.find("modelPath");
+    auto roleIt = settingsTree.find("role");
 
-    if (positionIt == SettingsTree.not_found() || velocityIt == SettingsTree.not_found() ||
-        quaternionIt == SettingsTree.not_found() || angularVelocityIt == SettingsTree.not_found() ||
-        massIt == SettingsTree.not_found() || scaleIt == SettingsTree.not_found() ||
-        castsShadowsIt == SettingsTree.not_found() || modelPathIt == SettingsTree.not_found() ||
-        roleIt == SettingsTree.not_found())
+    if (positionIt == settingsTree.not_found() || velocityIt == settingsTree.not_found() ||
+        quaternionIt == settingsTree.not_found() || angularVelocityIt == settingsTree.not_found() ||
+        massIt == settingsTree.not_found() || scaleIt == settingsTree.not_found() ||
+        castsShadowsIt == settingsTree.not_found() || modelPathIt == settingsTree.not_found() ||
+        roleIt == settingsTree.not_found())
         throw std::runtime_error("Body configuration is missing required fields: " + filename);
 
     const std::string roleName = roleIt->second.get_value<std::string>();
@@ -69,7 +56,7 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     requireArraySize(quaternionIt->second, 4, "quaternion");
     requireArraySize(angularVelocityIt->second, 3, "angularVelocity");
     requireArraySize(scaleIt->second, 3, "scale");
-    if (visualScaleIt != SettingsTree.not_found())
+    if (visualScaleIt != settingsTree.not_found())
         requireArraySize(visualScaleIt->second, 3, "visualScale");
 
     m_KinematicParametrs.postition[0] = std::next(positionIt->second.begin(), 0)->second.get_value<double>();
@@ -84,6 +71,10 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     m_KinematicParametrs.orientation.x() = std::next(quaternionIt->second.begin(), 1)->second.get_value<double>();
     m_KinematicParametrs.orientation.y() = std::next(quaternionIt->second.begin(), 2)->second.get_value<double>();
     m_KinematicParametrs.orientation.z() = std::next(quaternionIt->second.begin(), 3)->second.get_value<double>();
+    if (!m_KinematicParametrs.orientation.coeffs().allFinite() ||
+        m_KinematicParametrs.orientation.norm() <= 0.0)
+        throw std::runtime_error("Invalid quaternion in " + filename);
+    m_KinematicParametrs.orientation.normalize();
 
     m_KinematicParametrs.angularVelocity[0] = std::next(angularVelocityIt->second.begin(), 0)->second.get_value<double>();
     m_KinematicParametrs.angularVelocity[1] = std::next(angularVelocityIt->second.begin(), 1)->second.get_value<double>();
@@ -95,7 +86,7 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     physicalScale[2] = std::next(scaleIt->second.begin(), 2)->second.get_value<double>();
     scale = physicalScale;
 
-    if (visualScaleIt != SettingsTree.not_found())
+    if (visualScaleIt != settingsTree.not_found())
     {
         scale[0] = std::next(visualScaleIt->second.begin(), 0)->second.get_value<double>();
         scale[1] = std::next(visualScaleIt->second.begin(), 1)->second.get_value<double>();
@@ -103,6 +94,8 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     }
 
     mass = massIt->second.get_value<double>();
+    if (!std::isfinite(mass) || mass <= 0.0)
+        throw std::runtime_error("Body mass must be finite and positive in " + filename);
 
     m_castsShadows = castsShadowsIt->second.get_value<int>();
 
@@ -112,7 +105,7 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
 
     collisionSurface.localScale = physicalScale;
     collisionSurface.source = collision::ModelMeshSource{modelPath, {}};
-    if (const auto collisionConfig = SettingsTree.get_child_optional("collision"))
+    if (const auto collisionConfig = settingsTree.get_child_optional("collision"))
     {
         collisionSurface.material.friction =
             collisionConfig->get("material.friction", collisionSurface.material.friction);
@@ -188,6 +181,7 @@ Body::Body(Body &&body) noexcept
     m_castsShadows = body.m_castsShadows;
     role = body.role;
     collisionSurface = std::move(body.collisionSurface);
+    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = std::move(body.name);
 
     ctx = body.ctx;
@@ -204,6 +198,7 @@ Body &Body::operator=(Body &&body) noexcept
     m_castsShadows = body.m_castsShadows;
     role = body.role;
     collisionSurface = std::move(body.collisionSurface);
+    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = std::move(body.name);
 
     ctx = body.ctx;
@@ -333,6 +328,12 @@ Eigen::Matrix4f Body::getBodyMatrix(const BodyKinematicParametrs &state,
     return bodyMatrix.matrix().cast<float>();
 }
 
+double Body::getRenderBoundingRadius(double bodyScale) const
+{
+    std::scoped_lock guard(m_mtx);
+    return m_modelBoundingRadius * scale.cwiseAbs().maxCoeff() * std::abs(bodyScale);
+}
+
 bool Body::ImportModel(std::string pFile)
 {
     Assimp::Importer importer;
@@ -358,6 +359,7 @@ bool Body::ImportModel(std::string pFile)
     {
         materials.push_back(std::make_shared<Material>(ctx,
                                                        scene_->mMaterials[i],
+                                                       scene_,
                                                        path_to_file.parent_path().string()));
     }
 
@@ -395,6 +397,8 @@ bool Body::ImportModel(std::string pFile)
                 scene_->mMeshes[k]->mNormals[i].x,
                 scene_->mMeshes[k]->mNormals[i].y,
                 scene_->mMeshes[k]->mNormals[i].z);
+            m_modelBoundingRadius = std::max(
+                m_modelBoundingRadius, static_cast<double>(vertex.position.norm()));
             mesh.m_vertices.push_back(vertex);
         }
 
