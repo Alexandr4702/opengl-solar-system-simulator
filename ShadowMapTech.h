@@ -184,6 +184,16 @@ public:
         updateProjectionMatrices();
     }
 
+    void setLightPosition(const Eigen::Vector3f &position)
+    {
+        const glm::vec3 updatedPosition(position.x(), position.y(), position.z());
+        if (glm::length(updatedPosition - _lightPos) < 1.0e-5f)
+            return;
+
+        _lightPos = updatedPosition;
+        updateProjectionMatrices();
+    }
+
     void prepeBeforeGeneratingShadowMap()
     {
         _shadowMapFBO->BindForWriting();
@@ -220,6 +230,8 @@ public:
 
     void resize(int Width, int Height)
     {
+        (void)Width;
+        (void)Height;
         // _width = Width;
         // _height = Height;
         // _projectiveMatrix = glm::perspective(glm::radians(90.0f), static_cast<float>(_width) / static_cast<float>(_height), _nearPlane,  _farPlane);
@@ -231,7 +243,7 @@ public:
         // _sidesMatrixes[1] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3( 0.0f,  0.0f,  1.0f), glm::vec3(0.0f, -1.0f,  0.0f));
         // _sidesMatrixes[0] = _projectiveMatrix * glm::lookAt(_lightPos, _lightPos + glm::vec3( 0.0f,  0.0f, -1.0f), glm::vec3(0.0f, -1.0f,  0.0f));
 
-        _shadowMapFBO->resize(_width, _height);
+        // Shadow-map resolution is intentionally independent of the window size.
     }
     QOpenGLShaderProgram _shaderProgramTechMap;
     std::unique_ptr<CascadedShadowMapFBO> _shadowMapFBO;
