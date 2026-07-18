@@ -3,6 +3,7 @@
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
+#include <LinearMath/btConvexHullComputer.h>
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,50 @@ void appendSceneMeshes(const aiScene &scene, const aiNode &node,
     for (unsigned int childIndex = 0; childIndex < node.mNumChildren; ++childIndex)
         appendSceneMeshes(scene, *node.mChildren[childIndex], transform,
                           requestedMesh, result);
+}
+
+void buildConvexHull(CookedTriangleMesh &mesh)
+{
+    if (mesh.vertices.size() < 4)
+        throw std::runtime_error("Collision mesh needs at least four vertices");
+
+    btConvexHullComputer hull;
+    hull.compute(mesh.vertices.front().data(), sizeof(Eigen::Vector3d),
+                 static_cast<int>(mesh.vertices.size()), 0.0, 0.0);
+    if (hull.vertices.size() < 4 || hull.faces.size() == 0)
+        throw std::runtime_error("Unable to construct a 3D convex collision hull");
+
+    std::vector<Eigen::Vector3d> hullVertices;
+    hullVertices.reserve(static_cast<std::size_t>(hull.vertices.size()));
+    for (int index = 0; index < hull.vertices.size(); ++index)
+    {
+        const btVector3 &vertex = hull.vertices[index];
+        hullVertices.emplace_back(vertex.x(), vertex.y(), vertex.z());
+    }
+
+    std::vector<TriangleIndex> hullTriangles;
+    for (int faceIndex = 0; faceIndex < hull.faces.size(); ++faceIndex)
+    {
+        const btConvexHullComputer::Edge *firstEdge =
+            &hull.edges[hull.faces[faceIndex]];
+        const btConvexHullComputer::Edge *edge = firstEdge;
+        std::vector<std::uint32_t> faceVertices;
+        do
+        {
+            faceVertices.push_back(
+                static_cast<std::uint32_t>(edge->getSourceVertex()));
+            edge = edge->getNextEdgeOfFace();
+        } while (edge != firstEdge);
+
+        for (std::size_t index = 1; index + 1 < faceVertices.size(); ++index)
+            hullTriangles.push_back(
+                {faceVertices[0], faceVertices[index], faceVertices[index + 1]});
+    }
+    if (hullTriangles.empty())
+        throw std::runtime_error("Convex collision hull contains no faces");
+
+    mesh.vertices = std::move(hullVertices);
+    mesh.triangles = std::move(hullTriangles);
 }
 
 std::pair<double, Eigen::Vector3d> sphereAt(
@@ -419,6 +464,8 @@ CookedTriangleMeshPtr AssimpMeshCooker::cook(
         cooked->localBounds.minimum = cooked->localBounds.minimum.cwiseMin(vertex);
         cooked->localBounds.maximum = cooked->localBounds.maximum.cwiseMax(vertex);
     }
+
+    buildConvexHull(*cooked);
 
     const Eigen::Vector3d center =
         0.5 * (cooked->localBounds.minimum + cooked->localBounds.maximum);

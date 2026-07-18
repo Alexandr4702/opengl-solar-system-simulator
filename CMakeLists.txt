@@ -12,6 +12,9 @@ find_package(OpenGL REQUIRED)
 
 find_path(ASSIMP_INCLUDE_DIR assimp/Importer.hpp REQUIRED)
 find_library(ASSIMP_LIBRARY NAMES assimp REQUIRED)
+find_path(BULLET_INCLUDE_DIR LinearMath/btConvexHullComputer.h
+    PATH_SUFFIXES bullet REQUIRED)
+find_library(LINEAR_MATH_LIBRARY NAMES LinearMath REQUIRED)
 
 set(PROJECT_SOURCES
         main.cpp
@@ -43,7 +46,8 @@ target_include_directories(simulation_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/eigen
 )
 target_include_directories(simulation_core PRIVATE ${ASSIMP_INCLUDE_DIR})
-target_link_libraries(simulation_core PUBLIC ${ASSIMP_LIBRARY})
+target_include_directories(simulation_core PRIVATE ${BULLET_INCLUDE_DIR})
+target_link_libraries(simulation_core PUBLIC ${ASSIMP_LIBRARY} ${LINEAR_MATH_LIBRARY})
 
 add_executable(Qt-opengl-phys-enige
     ${PROJECT_SOURCES}

@@ -90,8 +90,9 @@ All sources must be cooked into the same watertight triangle representation. A
 planar height map needs side walls and a bottom; a spherical map needs seam and
 pole welding. `IMeshCooker` owns those future operations and manifold validation.
 
-The current narrow phase treats all cooked vertices as an implicit convex hull.
-GJK confirms intersection and EPA returns the minimum-translation normal,
+The cooker reduces imported model vertices to an explicit Bullet convex hull,
+so support mapping cost depends on hull complexity rather than render-mesh
+triangle count. GJK confirms intersection and EPA returns the minimum-translation normal,
 penetration depth, and interpolated witness points. Conservative bounding
 spheres are used only to construct broad-phase bounds; they never produce a
 contact response. Concave objects should use convex decomposition or a future

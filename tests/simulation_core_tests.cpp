@@ -141,6 +141,17 @@ int main()
         collision::AssimpMeshCooker cooker;
         collision::CollisionSurfaceDescription surface;
         surface.source = collision::ModelMeshSource{
+            std::filesystem::path(TEST_RESOURCE_DIR) / "models/CubSat6U.obj", {}};
+        const auto mesh = cooker.cook(surface);
+        assert(mesh);
+        assert(mesh->vertices.size() < 4096);
+        assert(!mesh->triangles.empty());
+    }
+
+    {
+        collision::AssimpMeshCooker cooker;
+        collision::CollisionSurfaceDescription surface;
+        surface.source = collision::ModelMeshSource{
             std::filesystem::path(TEST_RESOURCE_DIR) / "models/Cube/Cube.obj", {}};
         const auto cube = cooker.cook(surface);
         collision::ConvexHullCollisionDetector detector;
