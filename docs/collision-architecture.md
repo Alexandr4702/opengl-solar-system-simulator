@@ -1,15 +1,16 @@
 # Collision architecture
 
-This document defines extension points only. No broad-phase, polygon intersection,
-CCD, contact-force generation, or solver algorithm is implemented yet.
+The collision pipeline is operational. It cooks CPU collision geometry from
+Assimp model meshes, uses sweep-and-prune over swept AABBs, detects continuous
+bounding-sphere contacts, and converts contacts into restitution/friction
+impulses that are returned to `World` as equal and opposite forces.
 
 ## Simulation boundary
 
 `World` owns pure `SimulationBody` values and publishes immutable snapshots.
-Rendering assets and visual scales remain outside the physics core. A future
-collision implementation is injected through `ICollisionPipeline` before the
-simulation starts. It produces contact forces before integration and snapshot
-publication.
+Rendering assets and visual scales remain outside the physics core. A collision
+implementation is injected through `ICollisionPipeline` before the simulation
+starts. It produces contact forces before integration and snapshot publication.
 
 ```text
 gravity -> polygon overlap -> contact forces -> integrate -> publish snapshot
@@ -18,16 +19,16 @@ gravity -> polygon overlap -> contact forces -> integrate -> publish snapshot
 Every body receives a stable `BodyId`. Collision shapes, renderer objects, and
 gameplay state must refer to that ID rather than a vector address or display name.
 
-## Pipeline responsibilities
+## Pipeline stages
 
-The future collision pipeline should contain independent stages:
+The built-in pipeline contains independent stages:
 
 1. Build/update broad-phase proxies from conservative world-space AABBs.
 2. Produce potentially overlapping `BodyId` pairs.
-3. Run shape-specific narrow-phase tests.
-4. Use continuous collision detection for fast-moving bodies.
-5. Build contact points from intersecting polygons.
-6. Convert penetration and relative velocity into equal/opposite body forces.
+3. Run bounding-sphere narrow-phase tests using cooked mesh bounds.
+4. Solve swept-sphere time of impact for fast-moving bodies.
+5. Build a stable contact point and normal.
+6. Convert penetration and relative velocity into equal/opposite impulses.
 7. Return forces to `World`; only the integrator changes body state.
 
 `World` deliberately knows none of these details.
@@ -36,18 +37,26 @@ The future collision pipeline should contain independent stages:
 `CollisionSurfaceDescription` directly with the injected pipeline by `BodyId`.
 Gravity remains independent from polygon storage.
 
-The data path is now wired as follows; concrete algorithms remain TODO:
+The operational data path is:
 
 ```text
-Body JSON -> CollisionSurfaceDescription -> IMeshCooker
-          -> CookedTriangleMesh -> ICollisionDetector -> OverlapRegion
-          -> contact-force model (TODO) -> World
+Body JSON -> CollisionSurfaceDescription -> AssimpMeshCooker
+          -> CookedTriangleMesh -> SweepAndPruneBroadPhase
+          -> BoundingSphereCollisionDetector -> OverlapRegion
+          -> restitution/friction impulse solver -> World
 ```
 
-## Broad phase and loose octree
+## Broad phase
 
-`IBroadPhase` is the replacement boundary for broad-phase strategies. The first
-candidate is a loose octree because bodies are sparse in three-dimensional space
+The current `SweepAndPruneBroadPhase` sorts swept AABBs on the X axis and tests
+the remaining axes only while intervals overlap. Swept bounds include linear
+motion over the integration step. Pair ordering is deterministic by `BodyId`.
+
+## Future loose octree option
+
+`IBroadPhase` remains the replacement boundary for broad-phase strategies. A
+loose octree may outperform sweep-and-prune in very dense asteroid fields because
+bodies are sparse in three-dimensional space
 and move continuously. A loose octree implementation should account for:
 
 - a dynamically growing root or a floating origin;
@@ -81,17 +90,18 @@ All sources must be cooked into the same watertight triangle representation. A
 planar height map needs side walls and a bottom; a spherical map needs seam and
 pole welding. `IMeshCooker` owns those future operations and manifold validation.
 
-Narrow phase should transform candidate triangles into a common coordinate frame,
-query their local trees, calculate triangle overlap, and merge the results into a
-stable contact manifold. Contact normals, penetration, relative linear velocity,
-and rotational surface velocity are then used to create forces or impulses.
+The current narrow phase uses each cooked mesh's conservative bounding sphere.
+This is fast, rotation invariant, and prevents tunnelling, but it deliberately
+does not reproduce concave cavities or thin appendages. A future triangle/BVH or
+convex-decomposition detector can replace it through `ICollisionDetector`
+without changing `World`, configuration parsing, or the impulse solver.
 
 ## Continuous collision detection
 
-At high time scales, discrete overlap tests will tunnel through terrain. Broad
-phase proxies should therefore cover the swept interval. Narrow phase should find
-time of impact using conservative advancement or root finding, integrate to the
-impact, resolve it, and then integrate the remaining fraction of the step.
+At high time scales, broad-phase proxies cover the swept interval and the narrow
+phase solves the quadratic swept-sphere time of impact. The resulting impulse is
+applied over the current integration step. Exact triangle CCD and split-step
+integration remain future refinements.
 
 ## Proposed configuration
 
@@ -121,6 +131,7 @@ Body configuration may contain:
 }
 ```
 
-Configuration parsing and pipeline registration are implemented. Mesh generation,
-manifold validation, acceleration structures, overlap detection, and force
-generation are intentionally TODO.
+`modelMesh` sources are implemented. Spherical and planar height-map cooking,
+topology/manifold rejection, per-triangle acceleration structures, and exact
+mesh manifolds are not yet implemented; selecting those source types fails with
+a descriptive error instead of silently disabling collisions.

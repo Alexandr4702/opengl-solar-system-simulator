@@ -16,6 +16,8 @@ all eight planets, the Moon, and a CubeSat.
   small-object size.
 - `Overview` and `Real Scale` visualization presets.
 - Camera movement with acceleration and damping.
+- CPU collision meshes with swept broad-phase detection, continuous sphere
+  contacts, restitution, friction, and impulse-based response.
 
 ## Controls
 
