@@ -19,6 +19,14 @@ std::string resourcePath(const std::filesystem::path &relativePath)
 {
     return (std::filesystem::path(SOLAR_SYSTEM_RESOURCE_DIR) / relativePath).lexically_normal().string();
 }
+
+constexpr unsigned int GlobalShadowMapSize = 2048;
+constexpr unsigned int LocalShadowMapSize = 2048;
+constexpr float LocalShadowRadius = 250.0f;
+constexpr int GlobalShadowTextureUnit = 13;
+constexpr int LocalShadowTextureUnit = 12;
+constexpr float GlobalShadowTexelAngle =
+    (0.5f * static_cast<float>(M_PI)) / static_cast<float>(GlobalShadowMapSize);
 }
 
 GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
@@ -144,6 +152,7 @@ void GlSimulation::initializeGL()
     _renderingReady = false;
 
     _shadowMapTechPtr = std::make_unique<PointShadowMapTech>(context());
+    _localShadowMapTechPtr = std::make_unique<ShadowMapTech>(context());
 
     const bool bodyShaderReady = createShaderProgramFromFiles(
         _shaderProgrammBody,
@@ -154,7 +163,11 @@ void GlSimulation::initializeGL()
         resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert"),
         resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom"),
         resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag"));
-    if (!bodyShaderReady || !shadowShaderReady)
+    const bool localShadowShaderReady = createShaderProgramFromFiles(
+        _localShadowMapTechPtr->_shaderProgramTechMap,
+        resourcePath("shaders/shadowMapGenerator/shadow_map_vertex.vert"),
+        resourcePath("shaders/shadowMapGenerator/shadow_map_frag.frag"));
+    if (!bodyShaderReady || !shadowShaderReady || !localShadowShaderReady)
     {
         std::cerr << "Unable to initialize shader programs\n";
         return;
@@ -162,9 +175,15 @@ void GlSimulation::initializeGL()
 
     _shadowMapTechPtr->set_FarNear(0.01f, shadowFarPlane());
 
-    if (!_shadowMapTechPtr->Init(size().width(), size().height()))
+    if (!_shadowMapTechPtr->Init(GlobalShadowMapSize, GlobalShadowMapSize))
     {
         std::cerr << "Unable to initialize point shadow mapping\n";
+        return;
+    }
+
+    if (!_localShadowMapTechPtr->Init(LocalShadowMapSize, LocalShadowMapSize))
+    {
+        std::cerr << "Unable to initialize local directional shadow mapping\n";
         return;
     }
 
@@ -196,12 +215,14 @@ void GlSimulation::paintGL()
     if (!_renderingReady)
         return;
 
+    Eigen::Vector3d sunPosition = Eigen::Vector3d::Zero();
     for (const auto &body : _world->_bodies)
     {
         if (body.getName() != "Sun")
             continue;
 
         const Eigen::Vector3d followPosition = body.getBodyPosition() * _distanceScale;
+        sunPosition = followPosition;
         if (_hasFollowPosition)
             _cam.TranslateCam(_lastFollowPosition - followPosition);
 
@@ -214,24 +235,88 @@ void GlSimulation::paintGL()
     Eigen::Matrix4f viewMat = _cam.getCameraMatrix().cast<float>();
     Eigen::Matrix4f projectMat = _cam.getProjetionMatrix().cast<float>();
     Eigen::Vector3f camPos = _cam.getTranslation().cast<float>();
+    const Eigen::Vector3f lightPosition = sunPosition.cast<float>();
 
     Eigen::Affine3f LightTransform;
     LightTransform.setIdentity();
-    LightTransform.translate(Eigen::Vector3f::Zero());
+    LightTransform.translate(lightPosition);
     Eigen::Matrix4f lightMatrix = LightTransform.matrix();
 
-    //--- Creating shadow map
+    //--- Create the global point-light shadow map.
     const float currentShadowFarPlane = shadowFarPlane();
+    _shadowMapTechPtr->setLightPosition(lightPosition);
     _shadowMapTechPtr->set_FarNear(0.01f, currentShadowFarPlane);
     _shadowMapTechPtr->prepeBeforeGeneratingShadowMap();
     _shadowMapTechPtr->setMatrixes(lightMatrix, projectMat);
 
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(2.0f, 4.0f);
     for (auto &body : _world->_bodies)
     {
+        const double bodyRenderScale = renderScaleFor(body);
+        const double casterRadius = body.getRenderBoundingRadius(bodyRenderScale);
+        const double distanceFromLight =
+            (body.getBodyPosition() * _distanceScale - sunPosition).norm();
+        if (distanceFromLight > casterRadius &&
+            casterRadius / distanceFromLight < 0.75 * GlobalShadowTexelAngle)
+        {
+            // This caster is smaller than a cubemap texel and would only add
+            // aliasing and draw cost. It remains available to the local map.
+            continue;
+        }
         body.draw(_shadowMapTechPtr->_shaderProgramTechMap, Body::RenderType::SHADOW,
-                  _distanceScale, renderScaleFor(body));
+                  _distanceScale, bodyRenderScale);
     }
-    // return;
+    glDisable(GL_POLYGON_OFFSET_FILL);
+
+    //--- Create a high-resolution directional map around the camera. Far from
+    // the Sun its rays are locally parallel; close to it the point cubemap is
+    // the more accurate representation and this pass is disabled.
+    const Eigen::Vector3f cameraToSun = lightPosition - camPos;
+    const bool localShadowEnabled = cameraToSun.norm() > 4.0f * LocalShadowRadius;
+    glm::mat4 localLightSpace(1.0f);
+    if (localShadowEnabled)
+    {
+        const glm::vec3 localCenter(camPos.x(), camPos.y(), camPos.z());
+        const glm::vec3 directionToSun = glm::normalize(glm::vec3(
+            cameraToSun.x(), cameraToSun.y(), cameraToSun.z()));
+        const glm::vec3 preferredUp(0.0f, 1.0f, 0.0f);
+        const glm::vec3 up = std::abs(glm::dot(directionToSun, preferredUp)) > 0.95f
+                                 ? glm::vec3(0.0f, 0.0f, 1.0f)
+                                 : preferredUp;
+        const glm::mat4 localLightView = glm::lookAt(
+            localCenter + directionToSun * (2.0f * LocalShadowRadius),
+            localCenter, up);
+        const glm::mat4 localLightProjection = glm::ortho(
+            -LocalShadowRadius, LocalShadowRadius,
+            -LocalShadowRadius, LocalShadowRadius,
+            0.1f, 4.0f * LocalShadowRadius);
+        localLightSpace = localLightProjection * localLightView;
+
+        Eigen::Matrix4f localView = Eigen::Map<const Eigen::Matrix4f>(
+            glm::value_ptr(localLightView));
+        Eigen::Matrix4f localProjection = Eigen::Map<const Eigen::Matrix4f>(
+            glm::value_ptr(localLightProjection));
+        _localShadowMapTechPtr->prepeBeforeGeneratingShadowMap();
+        _localShadowMapTechPtr->setMatrixes(localView, localProjection);
+
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(2.0f, 4.0f);
+        for (auto &body : _world->_bodies)
+        {
+            const double bodyRenderScale = renderScaleFor(body);
+            const double centerDistance =
+                (body.getBodyPosition() * _distanceScale - camPos.cast<double>()).norm();
+            if (centerDistance <= 2.0 * LocalShadowRadius +
+                                      body.getRenderBoundingRadius(bodyRenderScale))
+            {
+                body.draw(_localShadowMapTechPtr->_shaderProgramTechMap,
+                          Body::RenderType::SHADOW, _distanceScale, bodyRenderScale);
+            }
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
 
     //---Draw body
@@ -241,12 +326,31 @@ void GlSimulation::paintGL()
 
     //---Set Common Variable
     int shadowMapLocation = _shaderProgrammBody.uniformLocation("PointShadowMap");
-    int shadowMapTexutreUnit = 13;
     if (shadowMapLocation >= 0)
     {
-        glUniform1i(shadowMapLocation, shadowMapTexutreUnit);
-        _shadowMapTechPtr->_shadowMapFBO->BindForReading(GL_TEXTURE0 + shadowMapTexutreUnit);
+        glUniform1i(shadowMapLocation, GlobalShadowTextureUnit);
+        _shadowMapTechPtr->_shadowMapFBO->BindForReading(
+            GL_TEXTURE0 + GlobalShadowTextureUnit);
     }
+
+    const int localShadowMapLocation = _shaderProgrammBody.uniformLocation("LocalShadowMap");
+    _localShadowMapTechPtr->preapeforReadingShadowMap(
+        LocalShadowTextureUnit, localShadowMapLocation);
+
+    const int localLightSpaceLocation =
+        _shaderProgrammBody.uniformLocation("localLightSpaceMatrix");
+    if (localLightSpaceLocation >= 0)
+        glUniformMatrix4fv(localLightSpaceLocation, 1, GL_FALSE,
+                           glm::value_ptr(localLightSpace));
+
+    const int localShadowEnabledLocation =
+        _shaderProgrammBody.uniformLocation("localShadowEnabled");
+    if (localShadowEnabledLocation >= 0)
+        glUniform1i(localShadowEnabledLocation, localShadowEnabled ? 1 : 0);
+
+    const int lightPositionLocation = _shaderProgrammBody.uniformLocation("lightPosition");
+    if (lightPositionLocation >= 0)
+        glUniform3fv(lightPositionLocation, 1, lightPosition.data());
 
     int far_planeLocaction_BodyShader = _shaderProgrammBody.uniformLocation("far_plane");
     if (far_planeLocaction_BodyShader >= 0)

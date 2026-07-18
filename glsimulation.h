@@ -73,6 +73,7 @@ private:
     QOpenGLShaderProgram _shaderProgrammBody;
 
     std::unique_ptr<PointShadowMapTech> _shadowMapTechPtr;
+    std::unique_ptr<ShadowMapTech> _localShadowMapTechPtr;
 
     std::shared_ptr<World> _world;
     Camera _cam;
