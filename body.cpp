@@ -34,6 +34,7 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     auto angularVelocityIt = SettingsTree.find("angularVelocity");
     auto massIt = SettingsTree.find("mass");
     auto scaleIt = SettingsTree.find("scale");
+    auto visualScaleIt = SettingsTree.find("visualScale");
     auto castsShadowsIt = SettingsTree.find("castsShadows");
     auto modelPathIt = SettingsTree.find("modelPath");
 
@@ -75,6 +76,13 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     scale[1] = std::next(scaleIt->second.begin(), 1)->second.get_value<double>();
     scale[2] = std::next(scaleIt->second.begin(), 2)->second.get_value<double>();
 
+    if (visualScaleIt != SettingsTree.not_found())
+    {
+        scale[0] = std::next(visualScaleIt->second.begin(), 0)->second.get_value<double>();
+        scale[1] = std::next(visualScaleIt->second.begin(), 1)->second.get_value<double>();
+        scale[2] = std::next(visualScaleIt->second.begin(), 2)->second.get_value<double>();
+    }
+
     mass = massIt->second.get_value<double>();
 
     m_castsShadows = castsShadowsIt->second.get_value<int>();
@@ -84,14 +92,13 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
 
 Body::Body(Body &&body)
 {
-    using namespace std;
     mass = body.mass;
-    m_J = move(body.m_J);
-    scale = move(body.scale);
-    m_KinematicParametrs = move(body.m_KinematicParametrs);
-    m_meshes = move(body.m_meshes);
+    m_J = std::move(body.m_J);
+    scale = std::move(body.scale);
+    m_KinematicParametrs = std::move(body.m_KinematicParametrs);
+    m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
-    name = move(body.name);
+    name = std::move(body.name);
 
     ctx = body.ctx;
     body.ctx = nullptr;
@@ -99,14 +106,13 @@ Body::Body(Body &&body)
 
 Body &Body::operator=(Body &&body)
 {
-    using namespace std;
     mass = body.mass;
-    m_J = move(body.m_J);
-    scale = move(body.scale);
-    m_KinematicParametrs = move(body.m_KinematicParametrs);
-    m_meshes = move(body.m_meshes);
+    m_J = std::move(body.m_J);
+    scale = std::move(body.scale);
+    m_KinematicParametrs = std::move(body.m_KinematicParametrs);
+    m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
-    name = move(body.name);
+    name = std::move(body.name);
 
     ctx = body.ctx;
     body.ctx = nullptr;
@@ -143,12 +149,15 @@ Body::~Body()
 {
 }
 
-void Body::draw(QOpenGLShaderProgram &program, RenderType type)
+void Body::draw(QOpenGLShaderProgram &program, RenderType type, double distanceScale, double bodyScale)
 {
     if (!m_castsShadows && type == RenderType::SHADOW)
         return;
 
-    Eigen::Matrix4f m_matrix = getBodyMatrix().transpose();
+    if (type == RenderType::NORMAL)
+        program.setUniformValue("isLightSource", name == "Sun");
+
+    Eigen::Matrix4f m_matrix = getBodyMatrix(distanceScale, bodyScale).transpose();
     QMatrix4x4 m_matrixQt(m_matrix.data());
     program.setUniformValue("world_matrix", m_matrixQt);
 
@@ -203,7 +212,7 @@ void Body::setBodyScale(Eigen::Vector3d &&scale)
     this->scale = scale;
 }
 
-const Eigen::Vector3d &Body::getBodyPosition() const
+Eigen::Vector3d Body::getBodyPosition() const
 {
     std::scoped_lock guard(m_mtx);
     return m_KinematicParametrs.postition;
@@ -216,7 +225,7 @@ Eigen::Vector3d Body::getBodyTranslationMetr() const
     return ret * positionToMetr;
 }
 
-const Body::BodyKinematicParametrs &Body::getBodyKinematicParametrs()
+Body::BodyKinematicParametrs Body::getBodyKinematicParametrs() const
 {
     std::scoped_lock guard(m_mtx);
     return m_KinematicParametrs;
@@ -234,14 +243,14 @@ void Body::setBodyKinematicParametrs(BodyKinematicParametrs &&param)
     m_KinematicParametrs = std::move(param);
 }
 
-Eigen::Matrix4f Body::getBodyMatrix() const
+Eigen::Matrix4f Body::getBodyMatrix(double distanceScale, double bodyScale) const
 {
     std::scoped_lock guard(m_mtx);
     Eigen::Affine3d bodyMatrix;
     bodyMatrix.setIdentity();
-    bodyMatrix.translate(m_KinematicParametrs.postition);
+    bodyMatrix.translate(m_KinematicParametrs.postition * distanceScale);
     bodyMatrix.rotate(m_KinematicParametrs.orientation);
-    bodyMatrix.scale(scale);
+    bodyMatrix.scale(scale * bodyScale);
 
     return bodyMatrix.matrix().cast<float>();
 }

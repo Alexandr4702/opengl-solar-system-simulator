@@ -1,9 +1,9 @@
 {
-    "position": [0 , 0, -5],
-    "velocity": [0, 0, 0],
+    "position": [23481.0658766285, 0, 0],
+    "velocity": [0, 0.280506754065808, 0],
     "quaternion": [1.0, 0, 0, 0],
-    "angularVelocity": [0, 1, 0],
-    "mass": 0.00011,
+    "angularVelocity": [0, 0.004375269513904, 0],
+    "mass": 1.0,
     "shaderName": "EathShader",
     "scale": [1, 1, 1],
     "type": "Planet",

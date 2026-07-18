@@ -1,0 +1,13 @@
+{
+    "position": [0, 9089.46790142835, 0],
+    "velocity": [-0.450850957160599, 0, 0],
+    "quaternion": [1.0, 0, 0, 0],
+    "angularVelocity": [0, 0.000074395961295581, 0],
+    "mass": 0.0552727638056328,
+    "shaderName": "PlanetShader",
+    "scale": [0.382938314236384, 0.382938314236384, 0.382938314236384],
+    "type": "Planet",
+    "castsShadows": 1,
+    "modelPath": "../resources/models/Mercury/Mercury.obj",
+    "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+}

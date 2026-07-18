@@ -345,17 +345,18 @@ public:
      Body(const Body &);
      Body &operator=(const Body &);
      ~Body();
-     void draw(QOpenGLShaderProgram &program, RenderType type = RenderType::NORMAL);
+     void draw(QOpenGLShaderProgram &program, RenderType type = RenderType::NORMAL,
+               double distanceScale = 1.0, double bodyScale = 1.0);
      void update();
 
      void setBodyPosition(Eigen::Vector3d &);
      void setBodyPosition(Eigen::Vector3d &&);
      void translateBody(Eigen::Vector3d &);
 
-     const Eigen::Vector3d &getBodyPosition() const;
+     Eigen::Vector3d getBodyPosition() const;
      Eigen::Vector3d getBodyTranslationMetr() const;
 
-     const BodyKinematicParametrs &getBodyKinematicParametrs();
+     BodyKinematicParametrs getBodyKinematicParametrs() const;
 
      void setBodyKinematicParametrs(const BodyKinematicParametrs &);
      void setBodyKinematicParametrs(BodyKinematicParametrs &&);
@@ -366,7 +367,7 @@ public:
      void setBodyScale(Eigen::Vector3d &scale);
      void setBodyScale(Eigen::Vector3d &&scale);
 
-     Eigen::Matrix4f getBodyMatrix() const;
+     Eigen::Matrix4f getBodyMatrix(double distanceScale = 1.0, double bodyScale = 1.0) const;
 
      const std::string &getName() const
      {

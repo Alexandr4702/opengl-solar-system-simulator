@@ -9,8 +9,16 @@
         "jsonPath": "../resources/settings/Sun.json"
     },
     {
+        "name": "Mercury",
+        "jsonPath": "../resources/settings/Mercury.json"
+    },
+    {
         "name": "Moon",
         "jsonPath": "../resources/settings/Moon.json"
+    },
+    {
+        "name": "Neptune",
+        "jsonPath": "../resources/settings/Neptune.json"
     },
     {
         "name": "Cubesat6u",

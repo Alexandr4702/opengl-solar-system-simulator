@@ -1,5 +1,10 @@
 #include "world.h"
 
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <limits>
+
 World::World()
 {
 }
@@ -16,6 +21,19 @@ void World::StartSimulations()
     _calculatingThread = std::thread(&World::calculatingThread, this);
 }
 
+void World::setTimeScale(double scale)
+{
+    if (!std::isfinite(scale))
+        scale = 1.0;
+
+    _timeScale.store(std::clamp(scale, 0.0, 10000.0), std::memory_order_relaxed);
+}
+
+double World::getTimeScale() const
+{
+    return _timeScale.load(std::memory_order_relaxed);
+}
+
 void World::calculatingThread()
 {
     using namespace std::literals::chrono_literals;
@@ -24,61 +42,104 @@ void World::calculatingThread()
 
     while (_isPaintThreadRun.load(std::memory_order_relaxed))
     {
-        calcForcesAccelrations();
-
-        for (Body &body : _bodies)
+        const double timeScale = _timeScale.load(std::memory_order_relaxed);
+        if (timeScale > 0.0)
         {
-            Body::BodyKinematicParametrs param(body.getBodyKinematicParametrs());
+            const int substeps = std::max(1, static_cast<int>(std::ceil(timeScale)));
+            const double stepDt = dt * timeScale / static_cast<double>(substeps);
 
-            param.velocity += param.acceleration * dt;
-            param.postition += param.velocity * dt;
-
-            param.angularVelocity += param.angularAcceleration * dt;
-
-            Quaterniond N;
-            N.vec() = param.angularVelocity * dt / 2;
-            double omega2 = param.angularVelocity.transpose() * param.angularVelocity;
-            double seondOrder = omega2 * dt * dt / 8.0;
-            N.w() = 1 - seondOrder;
-
-            param.orientation = param.orientation * N;
-            param.orientation.normalize();
-
-            body.setBodyKinematicParametrs(param);
+            for (int step = 0; step < substeps; ++step)
+            {
+                if (!simulateStep(stepDt))
+                {
+                    _timeScale.store(0.0, std::memory_order_relaxed);
+                    break;
+                }
+            }
         }
         std::this_thread::sleep_for(15ms);
     }
 }
 
-void World::calcForcesAccelrations()
+bool World::simulateStep(double stepDt)
 {
-    using namespace Eigen;
-    // std::cout << "New iter \n";
-    for (uint32_t i = 0; i < _bodies.size(); i++)
+    if (!calcForcesAccelrations())
+        return false;
+
+    for (Body &body : _bodies)
     {
+        Body::BodyKinematicParametrs param(body.getBodyKinematicParametrs());
 
-        Body::BodyKinematicParametrs param_i(_bodies[i].getBodyKinematicParametrs());
+        param.velocity += param.acceleration * stepDt;
+        param.postition += param.velocity * stepDt;
+        param.angularVelocity += param.angularAcceleration * stepDt;
 
-        for (uint32_t j = i + 1; j < _bodies.size(); j++)
+        Eigen::Quaterniond deltaRotation;
+        deltaRotation.vec() = param.angularVelocity * stepDt / 2.0;
+        const double omega2 = param.angularVelocity.squaredNorm();
+        deltaRotation.w() = 1.0 - omega2 * stepDt * stepDt / 8.0;
+        param.orientation = (param.orientation * deltaRotation).normalized();
+
+        const bool finite = param.postition.allFinite() &&
+                            param.velocity.allFinite() &&
+                            param.orientation.coeffs().allFinite();
+        constexpr double maxCoordinate = 1.0e12;
+        if (!finite || param.postition.cwiseAbs().maxCoeff() > maxCoordinate)
         {
-            Body::BodyKinematicParametrs param_j(_bodies[j].getBodyKinematicParametrs());
-
-            Vector3d r_i_j = param_i.postition - param_j.postition;
-            Vector3d r_i_j_normalised = r_i_j.normalized();
-            double r_square = r_i_j.squaredNorm();
-            double force_module = G * _bodies[i].getMass() * _bodies[j].getMass() / r_square;
-
-            param_i.force += -r_i_j_normalised * force_module;
-            param_j.force += r_i_j_normalised * force_module;
-            _bodies[j].setBodyKinematicParametrs(std::move(param_j));
-
-            // std::cout << _bodies[j].getName() << " " << param_j.postition.transpose() << " j\n";
+            std::cerr << "Simulation paused: non-finite or out-of-range body state\n";
+            return false;
         }
-        param_i.acceleration = param_i.force / _bodies[i].getMass();
-        param_i.force = Vector3d::Zero();
 
-        // std::cout << _bodies[i].getName() << " " << param_i.postition.transpose() << "\n";
-
-        _bodies[i].setBodyKinematicParametrs(std::move(param_i));
+        body.setBodyKinematicParametrs(std::move(param));
     }
+
+    return true;
+}
+
+bool World::calcForcesAccelrations()
+{
+    std::vector<Body::BodyKinematicParametrs> states;
+    states.reserve(_bodies.size());
+
+    for (const Body &body : _bodies)
+    {
+        states.push_back(body.getBodyKinematicParametrs());
+        states.back().force = Eigen::Vector3d::Zero();
+    }
+
+    constexpr double minDistanceSquared = 1.0e-18;
+    for (std::size_t i = 0; i < states.size(); ++i)
+    {
+        for (std::size_t j = i + 1; j < states.size(); ++j)
+        {
+            const Eigen::Vector3d displacement = states[j].postition - states[i].postition;
+            const double distanceSquared = displacement.squaredNorm();
+            if (!std::isfinite(distanceSquared) || distanceSquared <= minDistanceSquared)
+                continue;
+
+            const double forceScale = G * _bodies[i].getMass() * _bodies[j].getMass() /
+                                      (distanceSquared * std::sqrt(distanceSquared));
+            if (!std::isfinite(forceScale))
+                return false;
+
+            const Eigen::Vector3d force = displacement * forceScale;
+            states[i].force += force;
+            states[j].force -= force;
+        }
+    }
+
+    for (std::size_t i = 0; i < states.size(); ++i)
+    {
+        const double mass = _bodies[i].getMass();
+        if (!std::isfinite(mass) || mass <= std::numeric_limits<double>::min())
+            return false;
+
+        states[i].acceleration = states[i].force / mass;
+        if (!states[i].acceleration.allFinite())
+            return false;
+
+        _bodies[i].setBodyKinematicParametrs(std::move(states[i]));
+    }
+
+    return true;
 }
