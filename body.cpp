@@ -94,6 +94,7 @@ Body::Body(Body &&body)
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
     m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
+    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = std::move(body.name);
 
     ctx = body.ctx;
@@ -108,6 +109,7 @@ Body &Body::operator=(Body &&body)
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
     m_meshes = std::move(body.m_meshes);
     m_castsShadows = body.m_castsShadows;
+    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = std::move(body.name);
 
     ctx = body.ctx;
@@ -122,6 +124,7 @@ Body::Body(const Body &body) : m_meshes(body.m_meshes)
     scale = (body.scale);
     m_KinematicParametrs = body.m_KinematicParametrs;
     m_castsShadows = body.m_castsShadows;
+    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = body.name;
 
     ctx = body.ctx;
@@ -135,6 +138,7 @@ Body &Body::operator=(const Body &body)
     m_KinematicParametrs = body.m_KinematicParametrs;
     m_meshes = body.m_meshes;
     m_castsShadows = body.m_castsShadows;
+    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = body.name;
 
     ctx = body.ctx;
@@ -251,6 +255,12 @@ Eigen::Matrix4f Body::getBodyMatrix(double distanceScale, double bodyScale) cons
     return bodyMatrix.matrix().cast<float>();
 }
 
+double Body::getRenderBoundingRadius(double bodyScale) const
+{
+    std::scoped_lock guard(m_mtx);
+    return m_modelBoundingRadius * scale.cwiseAbs().maxCoeff() * std::abs(bodyScale);
+}
+
 bool Body::ImportModel(std::string pFile)
 {
     Assimp::Importer importer;
@@ -314,6 +324,8 @@ bool Body::ImportModel(std::string pFile)
                 scene_->mMeshes[k]->mNormals[i].x,
                 scene_->mMeshes[k]->mNormals[i].y,
                 scene_->mMeshes[k]->mNormals[i].z);
+            m_modelBoundingRadius = std::max(
+                m_modelBoundingRadius, static_cast<double>(vertex.position.norm()));
             mesh.m_vertices.push_back(vertex);
         }
 

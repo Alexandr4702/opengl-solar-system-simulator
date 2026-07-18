@@ -393,6 +393,7 @@ public:
      void setBodyScale(Eigen::Vector3d &&scale);
 
      Eigen::Matrix4f getBodyMatrix(double distanceScale = 1.0, double bodyScale = 1.0) const;
+     double getRenderBoundingRadius(double bodyScale = 1.0) const;
 
      const std::string &getName() const
      {
@@ -421,6 +422,7 @@ private:
 
      mutable std::mutex m_mtx;
      bool m_castsShadows = true;
+     double m_modelBoundingRadius = 0.0;
 
      std::vector<Mesh> m_meshes;
 };
