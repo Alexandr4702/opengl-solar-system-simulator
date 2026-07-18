@@ -37,8 +37,33 @@ double World::getTimeScale() const
 void World::calculatingThread()
 {
     using namespace std::literals::chrono_literals;
+    constexpr int publishCheckIntervalSteps = 16;
+    constexpr auto publishInterval = 2ms;
+
+    std::vector<BodyState> states;
+    std::vector<double> masses;
+    states.reserve(_bodies.size());
+    masses.reserve(_bodies.size());
+    for (const Body &body : _bodies)
+    {
+        states.push_back(body.getBodyKinematicParametrs());
+        masses.push_back(body.getMass());
+        if (!std::isfinite(masses.back()) ||
+            masses.back() <= std::numeric_limits<double>::min())
+        {
+            std::cerr << "Simulation cannot start: invalid body mass\n";
+            _timeScale.store(0.0, std::memory_order_relaxed);
+            return;
+        }
+    }
+
+    const auto publishStates = [this, &states]() {
+        for (std::size_t index = 0; index < states.size(); ++index)
+            _bodies[index].setBodyKinematicParametrs(states[index]);
+    };
 
     auto previousUpdate = std::chrono::steady_clock::now();
+    auto previousPublish = previousUpdate;
 
     while (_isPaintThreadRun.load(std::memory_order_relaxed))
     {
@@ -61,28 +86,45 @@ void World::calculatingThread()
                 1, static_cast<int>(std::ceil(elapsedSimulationMinutes / maxStepDt)));
             const double stepDt = elapsedSimulationMinutes / static_cast<double>(substeps);
 
+            bool validState = true;
             for (int step = 0; step < substeps; ++step)
             {
-                if (!simulateStep(stepDt))
+                if (!simulateStep(states, masses, stepDt))
                 {
                     _timeScale.store(0.0, std::memory_order_relaxed);
+                    validState = false;
                     break;
                 }
+
+                if ((step + 1) % publishCheckIntervalSteps == 0)
+                {
+                    const auto publishTime = std::chrono::steady_clock::now();
+                    if (publishTime - previousPublish >= publishInterval)
+                    {
+                        publishStates();
+                        previousPublish = publishTime;
+                    }
+                }
+            }
+
+            if (validState)
+            {
+                publishStates();
+                previousPublish = std::chrono::steady_clock::now();
             }
         }
         std::this_thread::sleep_for(15ms);
     }
 }
 
-bool World::simulateStep(double stepDt)
+bool World::simulateStep(std::vector<BodyState> &states,
+                         const std::vector<double> &masses, double stepDt) const
 {
-    if (!calcForcesAccelrations())
+    if (!calcAccelerations(states, masses))
         return false;
 
-    for (Body &body : _bodies)
+    for (BodyState &param : states)
     {
-        Body::BodyKinematicParametrs param(body.getBodyKinematicParametrs());
-
         param.velocity += param.acceleration * stepDt;
         param.postition += param.velocity * stepDt;
         param.angularVelocity += param.angularAcceleration * stepDt;
@@ -103,21 +145,21 @@ bool World::simulateStep(double stepDt)
             return false;
         }
 
-        body.setBodyKinematicParametrs(std::move(param));
     }
 
     return true;
 }
 
-bool World::calcForcesAccelrations()
+bool World::calcAccelerations(std::vector<BodyState> &states,
+                              const std::vector<double> &masses) const
 {
-    std::vector<Body::BodyKinematicParametrs> states;
-    states.reserve(_bodies.size());
+    if (states.size() != masses.size())
+        return false;
 
-    for (const Body &body : _bodies)
+    for (BodyState &state : states)
     {
-        states.push_back(body.getBodyKinematicParametrs());
-        states.back().force = Eigen::Vector3d::Zero();
+        state.force.setZero();
+        state.acceleration.setZero();
     }
 
     constexpr double minDistanceSquared = 1.0e-18;
@@ -130,28 +172,20 @@ bool World::calcForcesAccelrations()
             if (!std::isfinite(distanceSquared) || distanceSquared <= minDistanceSquared)
                 continue;
 
-            const double forceScale = G * _bodies[i].getMass() * _bodies[j].getMass() /
-                                      (distanceSquared * std::sqrt(distanceSquared));
-            if (!std::isfinite(forceScale))
+            const double accelerationScale =
+                G / (distanceSquared * std::sqrt(distanceSquared));
+            if (!std::isfinite(accelerationScale))
                 return false;
 
-            const Eigen::Vector3d force = displacement * forceScale;
-            states[i].force += force;
-            states[j].force -= force;
+            states[i].acceleration += displacement * (accelerationScale * masses[j]);
+            states[j].acceleration -= displacement * (accelerationScale * masses[i]);
         }
     }
 
-    for (std::size_t i = 0; i < states.size(); ++i)
+    for (const BodyState &state : states)
     {
-        const double mass = _bodies[i].getMass();
-        if (!std::isfinite(mass) || mass <= std::numeric_limits<double>::min())
+        if (!state.acceleration.allFinite())
             return false;
-
-        states[i].acceleration = states[i].force / mass;
-        if (!states[i].acceleration.allFinite())
-            return false;
-
-        _bodies[i].setBodyKinematicParametrs(std::move(states[i]));
     }
 
     return true;

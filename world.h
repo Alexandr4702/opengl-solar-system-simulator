@@ -28,8 +28,11 @@ public:
     void calculatingThread();
 
 private:
-    bool simulateStep(double stepDt);
-    bool calcForcesAccelrations();
+    using BodyState = Body::BodyKinematicParametrs;
+    bool simulateStep(std::vector<BodyState> &states,
+                      const std::vector<double> &masses, double stepDt) const;
+    bool calcAccelerations(std::vector<BodyState> &states,
+                           const std::vector<double> &masses) const;
     std::thread _calculatingThread;
     std::atomic<bool> _isPaintThreadRun = true;
     // Simulation units: Earth radius, Earth mass and minute.
