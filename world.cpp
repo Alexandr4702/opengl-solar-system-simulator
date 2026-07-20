@@ -71,6 +71,7 @@ double World::getTimeScale() const
 void World::calculatingThread()
 {
     using namespace std::literals::chrono_literals;
+    constexpr auto snapshotInterval = 16ms;
 
     while (_isPaintThreadRun.load(std::memory_order_relaxed))
     {
@@ -81,6 +82,7 @@ void World::calculatingThread()
             const int substeps = std::max(
                 1, static_cast<int>(std::ceil(requestedStep / maxIntegrationStep)));
             const double stepDt = requestedStep / static_cast<double>(substeps);
+            auto lastSnapshotTime = std::chrono::steady_clock::now();
 
             for (int step = 0; step < substeps; ++step)
             {
@@ -90,6 +92,14 @@ void World::calculatingThread()
                 {
                     _timeScale.store(0.0, std::memory_order_relaxed);
                     break;
+                }
+
+                const auto currentTime = std::chrono::steady_clock::now();
+                if (currentTime - lastSnapshotTime >= snapshotInterval)
+                {
+                    publishSnapshot();
+                    lastSnapshotTime = currentTime;
+                    std::this_thread::yield();
                 }
             }
             publishSnapshot();
@@ -111,108 +121,123 @@ void World::publishSnapshot()
 
 bool World::simulateStep(double stepDt)
 {
-    if (!calcForcesAccelrations(stepDt))
+    if (!applyCollisionImpulses(stepDt))
         return false;
 
-    for (SimulationBody &body : _bodies)
+    std::vector<Eigen::Vector3d> initialAccelerations;
+    if (!calculateGravityAccelerations(initialAccelerations))
+        return false;
+
+    const double halfStepSquared = 0.5 * stepDt * stepDt;
+    for (std::size_t index = 0; index < _bodies.size(); ++index)
     {
-        BodyState param(body.state);
+        SimulationBody &body = _bodies[index];
+        body.state.postition += body.state.velocity * stepDt +
+                                initialAccelerations[index] * halfStepSquared;
 
-        param.velocity += param.acceleration * stepDt;
-        param.postition += param.velocity * stepDt;
-        param.angularVelocity += param.angularAcceleration * stepDt;
+        const double angularSpeed = body.state.angularVelocity.norm();
+        if (angularSpeed > 1.0e-15)
+        {
+            const Eigen::Quaterniond deltaRotation(Eigen::AngleAxisd(
+                angularSpeed * stepDt,
+                body.state.angularVelocity / angularSpeed));
+            body.state.orientation =
+                (body.state.orientation * deltaRotation).normalized();
+        }
+    }
 
-        Eigen::Quaterniond deltaRotation;
-        deltaRotation.vec() = param.angularVelocity * stepDt / 2.0;
-        const double omega2 = param.angularVelocity.squaredNorm();
-        deltaRotation.w() = 1.0 - omega2 * stepDt * stepDt / 8.0;
-        param.orientation = (param.orientation * deltaRotation).normalized();
+    std::vector<Eigen::Vector3d> finalAccelerations;
+    if (!calculateGravityAccelerations(finalAccelerations))
+        return false;
 
-        const bool finite = param.postition.allFinite() &&
-                            param.velocity.allFinite() &&
-                            param.orientation.coeffs().allFinite();
-        constexpr double maxCoordinate = 1.0e12;
-        if (!finite || param.postition.cwiseAbs().maxCoeff() > maxCoordinate)
+    constexpr double maxCoordinate = 1.0e12;
+    for (std::size_t index = 0; index < _bodies.size(); ++index)
+    {
+        BodyState &state = _bodies[index].state;
+        state.velocity +=
+            0.5 * (initialAccelerations[index] + finalAccelerations[index]) * stepDt;
+        state.acceleration = finalAccelerations[index];
+        state.angularAcceleration.setZero();
+        state.force.setZero();
+        state.torque.setZero();
+
+        const bool finite = state.postition.allFinite() &&
+                            state.velocity.allFinite() &&
+                            state.orientation.coeffs().allFinite();
+        if (!finite || state.postition.cwiseAbs().maxCoeff() > maxCoordinate)
         {
             std::cerr << "Simulation paused: non-finite or out-of-range body state\n";
             return false;
         }
-
-        body.state = std::move(param);
     }
 
     return true;
 }
 
-bool World::calcForcesAccelrations(double stepDt)
+bool World::applyCollisionImpulses(double stepDt)
 {
-    std::vector<BodyState> states;
-    states.reserve(_bodies.size());
+    if (!_collisionPipeline)
+        return true;
 
-    for (const SimulationBody &body : _bodies)
+    const std::vector<collision::BodyForce> collisionForces =
+        _collisionPipeline->computeForces(_bodies, stepDt);
+    std::unordered_map<BodyId, std::size_t> bodyIndices;
+    bodyIndices.reserve(_bodies.size());
+    for (std::size_t index = 0; index < _bodies.size(); ++index)
+        bodyIndices.emplace(_bodies[index].id, index);
+
+    for (const collision::BodyForce &bodyForce : collisionForces)
     {
-        states.push_back(body.state);
-        states.back().force = Eigen::Vector3d::Zero();
-        states.back().torque = Eigen::Vector3d::Zero();
+        const auto bodyIndex = bodyIndices.find(bodyForce.bodyId);
+        if (bodyIndex == bodyIndices.end() || !bodyForce.force.allFinite() ||
+            !bodyForce.torque.allFinite())
+            return false;
+
+        SimulationBody &body = _bodies[bodyIndex->second];
+        const double impulseScale = stepDt / body.mass;
+        body.state.velocity += bodyForce.force * impulseScale;
+        // Until per-body inertia tensors are part of SimulationBody, mass is a
+        // conservative scalar approximation for angular impulse response.
+        body.state.angularVelocity += bodyForce.torque * impulseScale;
+        if (!body.state.velocity.allFinite() ||
+            !body.state.angularVelocity.allFinite())
+            return false;
     }
 
+    return true;
+}
+
+bool World::calculateGravityAccelerations(
+    std::vector<Eigen::Vector3d> &accelerations) const
+{
+    accelerations.assign(_bodies.size(), Eigen::Vector3d::Zero());
     constexpr double minDistanceSquared = 1.0e-18;
-    if (_collisionPipeline)
-    {
-        const std::vector<collision::BodyForce> collisionForces =
-            _collisionPipeline->computeForces(_bodies, stepDt);
-        std::unordered_map<BodyId, std::size_t> bodyIndices;
-        bodyIndices.reserve(_bodies.size());
-        for (std::size_t index = 0; index < _bodies.size(); ++index)
-            bodyIndices.emplace(_bodies[index].id, index);
 
-        for (const collision::BodyForce &bodyForce : collisionForces)
-        {
-            const auto bodyIndex = bodyIndices.find(bodyForce.bodyId);
-            if (bodyIndex == bodyIndices.end() || !bodyForce.force.allFinite() ||
-                !bodyForce.torque.allFinite())
-                return false;
-            states[bodyIndex->second].force += bodyForce.force;
-            states[bodyIndex->second].torque += bodyForce.torque;
-        }
-    }
-
-    for (std::size_t i = 0; i < states.size(); ++i)
+    for (std::size_t i = 0; i < _bodies.size(); ++i)
     {
-        for (std::size_t j = i + 1; j < states.size(); ++j)
+        for (std::size_t j = i + 1; j < _bodies.size(); ++j)
         {
-            const Eigen::Vector3d displacement = states[j].postition - states[i].postition;
+            const Eigen::Vector3d displacement =
+                _bodies[j].state.postition - _bodies[i].state.postition;
             const double distanceSquared = displacement.squaredNorm();
-            if (!std::isfinite(distanceSquared) || distanceSquared <= minDistanceSquared)
+            if (!std::isfinite(distanceSquared))
+                return false;
+            if (distanceSquared <= minDistanceSquared)
                 continue;
 
-            const double forceScale = G * _bodies[i].mass * _bodies[j].mass /
-                                      (distanceSquared * std::sqrt(distanceSquared));
-            if (!std::isfinite(forceScale))
-                return false;
-
-            const Eigen::Vector3d force = displacement * forceScale;
-            states[i].force += force;
-            states[j].force -= force;
+            const double inverseDistanceCubed =
+                1.0 / (distanceSquared * std::sqrt(distanceSquared));
+            const Eigen::Vector3d directionScale =
+                displacement * (G * inverseDistanceCubed);
+            accelerations[i] += directionScale * _bodies[j].mass;
+            accelerations[j] -= directionScale * _bodies[i].mass;
         }
     }
 
-    for (std::size_t i = 0; i < states.size(); ++i)
+    for (const Eigen::Vector3d &acceleration : accelerations)
     {
-        const double mass = _bodies[i].mass;
-        if (!std::isfinite(mass) || mass <= std::numeric_limits<double>::min())
+        if (!acceleration.allFinite())
             return false;
-
-        states[i].acceleration = states[i].force / mass;
-        // Until per-body inertia tensors are part of SimulationBody, mass is a
-        // conservative scalar approximation for angular response.
-        states[i].angularAcceleration = states[i].torque / mass;
-        if (!states[i].acceleration.allFinite() ||
-            !states[i].angularAcceleration.allFinite())
-            return false;
-
-        _bodies[i].state = std::move(states[i]);
     }
-
     return true;
 }

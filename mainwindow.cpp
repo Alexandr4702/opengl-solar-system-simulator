@@ -13,7 +13,9 @@
 namespace
 {
 constexpr int timeSliderZero = 501;
-constexpr int timeSliderMaximum = 2001;
+// World clamps the multiplier to 10^4. Keeping the UI at the same limit
+// avoids displaying values that the simulation cannot apply.
+constexpr int timeSliderMaximum = 1501;
 constexpr double timeSliderStepsPerDecade = 250.0;
 
 int logarithmicSliderValue(double scale, int zeroExponentValue, double stepsPerDecade,

@@ -37,7 +37,9 @@ public:
 private:
     void calculatingThread();
     bool simulateStep(double stepDt);
-    bool calcForcesAccelrations(double stepDt);
+    bool applyCollisionImpulses(double stepDt);
+    bool calculateGravityAccelerations(
+        std::vector<Eigen::Vector3d> &accelerations) const;
     void publishSnapshot();
     std::vector<SimulationBody> _bodies;
     std::shared_ptr<const Snapshot> _publishedSnapshot;
@@ -48,7 +50,7 @@ private:
     std::atomic<bool> _started = false;
     // Simulation units: Earth radius, Earth mass and minute.
     static constexpr double baseStep = 0.1;
-    static constexpr double maxIntegrationStep = 1.0;
+    static constexpr double maxIntegrationStep = 5.0;
     const double G = 0.00554906423735494;
     std::atomic<double> _timeScale = 1.0;
 };
