@@ -10,11 +10,14 @@ all eight planets, the Moon, and a CubeSat.
 - The Sun, eight planets, the Moon, and a small spacecraft.
 - Planet masses, radii, orbital distances, and initial velocities expressed in
   consistent simulation units.
-- Point-light shadows and textured OpenGL models.
+- Hybrid shadows: a global point-light cubemap plus a high-resolution local
+  directional map for spacecraft and nearby complex objects.
 - Separate controls for orbital distance, celestial-body size, Sun size, and
   small-object size.
 - `Overview` and `Real Scale` visualization presets.
 - Camera movement with acceleration and damping.
+- CPU collision meshes with swept broad-phase detection, GJK/EPA convex-hull
+  contacts, restitution, friction, and impulse-based response.
 
 ## Controls
 

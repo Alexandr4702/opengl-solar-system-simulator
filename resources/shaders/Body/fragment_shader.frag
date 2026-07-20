@@ -14,6 +14,7 @@ in struct data_to_pass
     vec4 positionWorld;
     vec4 posProjected;
     vec4 lightSystemCoordinateFragPos;
+    vec4 localLightSpacePos;
 
     vec4 positionCam;
 } to_fs;
@@ -31,10 +32,12 @@ uniform vec3  ambient_coeffs;
 uniform vec3  diffuse_coeffs;
 uniform vec3 specular_coeffs;
 uniform float shininess;
-vec3 LightPosition = {0, 0, 0};
+uniform vec3 lightPosition;
 
 uniform sampler2D shadowMap;
 uniform samplerCube PointShadowMap;
+uniform sampler2D LocalShadowMap;
+uniform bool localShadowEnabled;
 uniform bool isLightSource;
 
 vec3 gridSamplingDisk[20] = vec3[]
@@ -61,9 +64,7 @@ float CalcShadowFactor(sampler2D shadowMap, vec4 LightSpacePos)
 
 float PointsShadowCalculation(samplerCube shadowMap, vec3 fragPos)
 {
-    vec3 fragToLight = fragPos - LightPosition.xyz;
-    float closestDepth = texture(shadowMap, fragToLight).x;
-    closestDepth *= shadowFarPlane;
+    vec3 fragToLight = fragPos - lightPosition;
     float currentDepth = length(fragToLight);
 
     vec3 normal = normalize(to_fs.normal);
@@ -95,6 +96,40 @@ float PointsShadowCalculation(samplerCube shadowMap, vec3 fragPos)
     // shadow /= float(samples);
 
     return shadow;
+}
+
+float LocalShadowCalculation(sampler2D shadowMap, vec4 lightSpacePos, vec3 fragPos)
+{
+    if (!localShadowEnabled)
+        return 1.0;
+
+    if (lightSpacePos.w <= 0.0)
+        return 1.0;
+
+    vec3 projected = lightSpacePos.xyz / lightSpacePos.w;
+    projected = projected * 0.5 + 0.5;
+
+    if (projected.x <= 0.0 || projected.x >= 1.0 ||
+        projected.y <= 0.0 || projected.y >= 1.0 ||
+        projected.z <= 0.0 || projected.z >= 1.0)
+        return 1.0;
+
+    vec3 normal = normalize(to_fs.normal);
+    vec3 lightDirection = normalize(lightPosition - fragPos);
+    float bias = max(0.0015 * (1.0 - dot(normal, lightDirection)), 0.00025);
+    vec2 texelSize = 1.0 / vec2(textureSize(shadowMap, 0));
+
+    float visibility = 0.0;
+    for (int x = -1; x <= 1; ++x)
+    {
+        for (int y = -1; y <= 1; ++y)
+        {
+            float sampledDepth = texture(shadowMap,
+                                         projected.xy + vec2(x, y) * texelSize).r;
+            visibility += projected.z - bias <= sampledDepth ? 1.0 : 0.0;
+        }
+    }
+    return visibility / 9.0;
 }
 
 vec4 PhongLight(vec3 Normal, vec3 lightDir, vec3 FragPos, vec3 lightColor, vec3 viewPos, texture_Pr material)
@@ -158,14 +193,17 @@ void main()
         return;
     }
 
-    float shadowFactor = PointsShadowCalculation(PointShadowMap, to_fs.positionWorld.xyz);
+    float globalShadow = PointsShadowCalculation(PointShadowMap, to_fs.positionWorld.xyz);
+    float localShadow = LocalShadowCalculation(LocalShadowMap, to_fs.localLightSpacePos,
+                                               to_fs.positionWorld.xyz);
+    float shadowFactor = min(globalShadow, localShadow);
     texture_Pr texture_properties;
     texture_properties.ambient = temp.xyz * 0.04;
     texture_properties.diffuse = temp.xyz * diffuse_coeffs * shadowFactor;
     texture_properties.specular = temp.xyz * specular_coeffs * shadowFactor;
     texture_properties.shininess = shininess;
 
-    fragColor = calcLight(to_fs.normal, LightPosition, to_fs.positionWorld.xyz, lightColor, camPosition, texture_properties);
+    fragColor = calcLight(to_fs.normal, lightPosition, to_fs.positionWorld.xyz, lightColor, camPosition, texture_properties);
     fragColor.a = temp.a;
     // fragColor = vec4(to_fs.posProjected.z, to_fs.posProjected.z, to_fs.posProjected.z, 1);
     // fragColor = texture(shadowMap, to_fs.v_texcoord);

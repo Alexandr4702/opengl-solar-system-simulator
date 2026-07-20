@@ -4,10 +4,11 @@
     "quaternion": [1.0, 0, 0, 0],
     "angularVelocity": [0, 0.009828, 0],
     "mass": 95.1609041239478,
+    "role": "planet",
     "shaderName": "PlanetShader",
     "scale": [0.0182803327578088, 0.0182803327578088, 0.0182803327578088],
     "type": "Planet",
     "castsShadows": 1,
-    "modelPath": "../resources/models/Saturn/Saturn.glb",
+    "modelPath": "../models/Saturn/Saturn.glb",
     "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 }

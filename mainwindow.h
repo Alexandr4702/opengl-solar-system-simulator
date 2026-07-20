@@ -3,7 +3,6 @@
 
 #include <QWidget>
 #include "glsimulation.h"
-#include <memory>
 
 class Mainwindow : public QWidget
 {
@@ -11,7 +10,7 @@ public:
     Mainwindow();
 
 private:
-    std::shared_ptr<GlSimulation> _simulation;
+    GlSimulation *_simulation = nullptr;
 };
 
 #endif // MAINWINDOW_H

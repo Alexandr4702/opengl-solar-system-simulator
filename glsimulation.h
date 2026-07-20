@@ -19,8 +19,10 @@
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
+#include <filesystem>
 
 #include "world.h"
+#include "body.h"
 #include "camera.h"
 #include "ShadowMapTech.h"
 
@@ -73,8 +75,14 @@ private:
     QOpenGLShaderProgram _shaderProgrammBody;
 
     std::unique_ptr<PointShadowMapTech> _shadowMapTechPtr;
+    std::unique_ptr<ShadowMapTech> _localShadowMapTechPtr;
+    bool _rendererReady = false;
 
     std::shared_ptr<World> _world;
+    collision::ICollisionPipeline *_collisionPipeline = nullptr;
+    std::vector<Body> _renderBodies;
+    std::vector<BodyId> _renderBodyIds;
+    std::filesystem::path _resourceRoot;
     Camera _cam;
     Eigen::Vector3d _initialCameraPosition = {0.0, 0.0, 160.0};
     Eigen::Quaterniond _initialCameraRotation = Eigen::Quaterniond::Identity();
@@ -94,7 +102,6 @@ private:
 
     std::thread _paintThreadHandle;
     std::atomic<bool> _isPaintThreadRun = true;
-    bool _renderingReady = false;
 
     // Just bool because i don't see any bad consequnes.
     std::unordered_map<int, bool> _PressedKey;

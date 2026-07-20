@@ -6,32 +6,37 @@
 #include <iostream>
 #include <stdexcept>
 
+#include <QCoreApplication>
+
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
 
 namespace
 {
-#ifndef SOLAR_SYSTEM_RESOURCE_DIR
-#define SOLAR_SYSTEM_RESOURCE_DIR "../resources"
-#endif
-
-std::string resourcePath(const std::filesystem::path &relativePath)
-{
-    return (std::filesystem::path(SOLAR_SYSTEM_RESOURCE_DIR) / relativePath).lexically_normal().string();
-}
+constexpr unsigned int GlobalShadowMapSize = 2048;
+constexpr unsigned int LocalShadowMapSize = 2048;
+constexpr float LocalShadowRadius = 250.0f;
+constexpr int GlobalShadowTextureUnit = 13;
+constexpr int LocalShadowTextureUnit = 12;
+constexpr float GlobalShadowTexelAngle =
+    (0.5f * static_cast<float>(M_PI)) / static_cast<float>(GlobalShadowMapSize);
 }
 
 GlSimulation::GlSimulation(QWidget *parent) : QOpenGLWidget(parent)
 {
     _world = std::make_shared<World>();
+    auto collisionPipeline = std::make_unique<collision::CollisionPipeline>();
+    _collisionPipeline = collisionPipeline.get();
+    _world->setCollisionPipeline(std::move(collisionPipeline));
+    _resourceRoot = std::filesystem::path(QCoreApplication::applicationDirPath().toStdString()) /
+                    "resources";
     try
     {
-        readSettings(resourcePath("settings/Settings.json"));
+        readSettings((_resourceRoot / "settings/Settings.json").string());
     }
     catch (const std::exception &error)
     {
-        std::cerr << "Unable to load Settings.json; using built-in defaults: "
-                  << error.what() << '\n';
+        std::cerr << "Using built-in settings: " << error.what() << '\n';
         _cam.setTranslationCam(_initialCameraPosition);
         _cam.setCamRotation(_initialCameraRotation);
         _cam.setScaleCam(_initialCameraScale);
@@ -121,9 +126,9 @@ void GlSimulation::resetCamera()
 
 double GlSimulation::renderScaleFor(const Body &body) const
 {
-    if (body.getName() == "Sun")
+    if (body.getRole() == Body::Role::Star)
         return _sunScale;
-    if (body.getName() == "Cubesat6u")
+    if (body.getRole() == Body::Role::Spacecraft)
         return _smallObjectScale;
     return _bodyScale;
 }
@@ -141,40 +146,51 @@ float GlSimulation::shadowFarPlane() const
 void GlSimulation::initializeGL()
 {
     initializeOpenGLFunctions();
-    _renderingReady = false;
+    _rendererReady = false;
 
     _shadowMapTechPtr = std::make_unique<PointShadowMapTech>(context());
+    _localShadowMapTechPtr = std::make_unique<ShadowMapTech>(context());
 
     const bool bodyShaderReady = createShaderProgramFromFiles(
         _shaderProgrammBody,
-        resourcePath("shaders/Body/vertex_shader.vert"),
-        resourcePath("shaders/Body/fragment_shader.frag"));
+        (_resourceRoot / "shaders/Body/vertex_shader.vert").string(),
+        (_resourceRoot / "shaders/Body/fragment_shader.frag").string());
     const bool shadowShaderReady = createShaderProgramFromFiles(
         _shadowMapTechPtr->_shaderProgramTechMap,
-        resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert"),
-        resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom"),
-        resourcePath("shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag"));
-    if (!bodyShaderReady || !shadowShaderReady)
+        (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_vertex.vert").string(),
+        (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_geometry.geom").string(),
+        (_resourceRoot / "shaders/shadowMapGeneratorPointLight/shadow_map_frag.frag").string());
+    const bool localShadowShaderReady = createShaderProgramFromFiles(
+        _localShadowMapTechPtr->_shaderProgramTechMap,
+        (_resourceRoot / "shaders/shadowMapGenerator/shadow_map_vertex.vert").string(),
+        (_resourceRoot / "shaders/shadowMapGenerator/shadow_map_frag.frag").string());
+    if (!bodyShaderReady || !shadowShaderReady || !localShadowShaderReady)
     {
-        std::cerr << "Unable to initialize shader programs\n";
+        std::cerr << "Renderer initialization stopped because a shader failed\n";
         return;
     }
 
     _shadowMapTechPtr->set_FarNear(0.01f, shadowFarPlane());
 
-    if (!_shadowMapTechPtr->Init(size().width(), size().height()))
+    if (!_shadowMapTechPtr->Init(GlobalShadowMapSize, GlobalShadowMapSize))
     {
         std::cerr << "Unable to initialize point shadow mapping\n";
         return;
     }
 
+    if (!_localShadowMapTechPtr->Init(LocalShadowMapSize, LocalShadowMapSize))
+    {
+        std::cerr << "Unable to initialize local directional shadow mapping\n";
+        return;
+    }
+
     try
     {
-        readBodiesFromJson(resourcePath("settings/BodiesList.json"));
+        readBodiesFromJson((_resourceRoot / "settings/BodiesList.json").string());
     }
     catch (const std::exception &error)
     {
-        std::cerr << "Unable to load simulation bodies: " << error.what() << '\n';
+        std::cerr << "Unable to initialize scene: " << error.what() << '\n';
         return;
     }
 
@@ -185,7 +201,7 @@ void GlSimulation::initializeGL()
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    _renderingReady = true;
+    _rendererReady = true;
     _world->StartSimulations();
     _paintThreadHandle = std::thread(&GlSimulation::paintThreadfoo, this);
 }
@@ -193,15 +209,22 @@ void GlSimulation::initializeGL()
 void GlSimulation::paintGL()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (!_renderingReady)
+    if (!_rendererReady)
         return;
+    const auto snapshot = _world->snapshot();
+    const std::size_t bodyCount = std::min(_renderBodies.size(), snapshot->size());
+    Eigen::Vector3f lightPosition = Eigen::Vector3f::Zero();
 
-    for (const auto &body : _world->_bodies)
+    for (std::size_t index = 0; index < bodyCount; ++index)
     {
-        if (body.getName() != "Sun")
+        if ((*snapshot)[index].id != _renderBodyIds[index])
+            continue;
+        Body &body = _renderBodies[index];
+        if (body.getRole() != Body::Role::Star)
             continue;
 
-        const Eigen::Vector3d followPosition = body.getBodyPosition() * _distanceScale;
+        const Eigen::Vector3d followPosition = (*snapshot)[index].state.postition * _distanceScale;
+        lightPosition = followPosition.cast<float>();
         if (_hasFollowPosition)
             _cam.TranslateCam(_lastFollowPosition - followPosition);
 
@@ -217,21 +240,92 @@ void GlSimulation::paintGL()
 
     Eigen::Affine3f LightTransform;
     LightTransform.setIdentity();
-    LightTransform.translate(Eigen::Vector3f::Zero());
+    LightTransform.translate(lightPosition);
     Eigen::Matrix4f lightMatrix = LightTransform.matrix();
 
-    //--- Creating shadow map
+    //--- Create the global point-light shadow map.
     const float currentShadowFarPlane = shadowFarPlane();
+    _shadowMapTechPtr->setLightPosition(lightPosition);
     _shadowMapTechPtr->set_FarNear(0.01f, currentShadowFarPlane);
     _shadowMapTechPtr->prepeBeforeGeneratingShadowMap();
     _shadowMapTechPtr->setMatrixes(lightMatrix, projectMat);
 
-    for (auto &body : _world->_bodies)
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(2.0f, 4.0f);
+    for (std::size_t index = 0; index < bodyCount; ++index)
     {
-        body.draw(_shadowMapTechPtr->_shaderProgramTechMap, Body::RenderType::SHADOW,
-                  _distanceScale, renderScaleFor(body));
+        if ((*snapshot)[index].id != _renderBodyIds[index])
+            continue;
+        Body &body = _renderBodies[index];
+        const double bodyRenderScale = renderScaleFor(body);
+        const double casterRadius = body.getRenderBoundingRadius(bodyRenderScale);
+        const double distanceFromLight =
+            ((*snapshot)[index].state.postition * _distanceScale -
+             lightPosition.cast<double>()).norm();
+        if (distanceFromLight > casterRadius &&
+            casterRadius / distanceFromLight < 0.75 * GlobalShadowTexelAngle)
+        {
+            continue;
+        }
+        body.draw(_shadowMapTechPtr->_shaderProgramTechMap, (*snapshot)[index].state,
+                  Body::RenderType::SHADOW,
+                  _distanceScale, bodyRenderScale);
     }
-    // return;
+    glDisable(GL_POLYGON_OFFSET_FILL);
+
+    //--- Create a high-resolution directional map around the camera. Far from
+    // the Sun its rays are locally parallel; close to it the point cubemap is
+    // the more accurate representation and this pass is disabled.
+    const Eigen::Vector3f cameraToSun = lightPosition - camPos;
+    const bool localShadowEnabled = cameraToSun.norm() > 4.0f * LocalShadowRadius;
+    glm::mat4 localLightSpace(1.0f);
+    if (localShadowEnabled)
+    {
+        const glm::vec3 localCenter(camPos.x(), camPos.y(), camPos.z());
+        const glm::vec3 directionToSun = glm::normalize(glm::vec3(
+            cameraToSun.x(), cameraToSun.y(), cameraToSun.z()));
+        const glm::vec3 preferredUp(0.0f, 1.0f, 0.0f);
+        const glm::vec3 up = std::abs(glm::dot(directionToSun, preferredUp)) > 0.95f
+                                 ? glm::vec3(0.0f, 0.0f, 1.0f)
+                                 : preferredUp;
+        const glm::mat4 localLightView = glm::lookAt(
+            localCenter + directionToSun * (2.0f * LocalShadowRadius),
+            localCenter, up);
+        const glm::mat4 localLightProjection = glm::ortho(
+            -LocalShadowRadius, LocalShadowRadius,
+            -LocalShadowRadius, LocalShadowRadius,
+            0.1f, 4.0f * LocalShadowRadius);
+        localLightSpace = localLightProjection * localLightView;
+
+        Eigen::Matrix4f localView = Eigen::Map<const Eigen::Matrix4f>(
+            glm::value_ptr(localLightView));
+        Eigen::Matrix4f localProjection = Eigen::Map<const Eigen::Matrix4f>(
+            glm::value_ptr(localLightProjection));
+        _localShadowMapTechPtr->prepeBeforeGeneratingShadowMap();
+        _localShadowMapTechPtr->setMatrixes(localView, localProjection);
+
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(2.0f, 4.0f);
+        for (std::size_t index = 0; index < bodyCount; ++index)
+        {
+            if ((*snapshot)[index].id != _renderBodyIds[index])
+                continue;
+            Body &body = _renderBodies[index];
+            const double bodyRenderScale = renderScaleFor(body);
+            const double centerDistance =
+                ((*snapshot)[index].state.postition * _distanceScale -
+                 camPos.cast<double>()).norm();
+            if (centerDistance <= 2.0 * LocalShadowRadius +
+                                      body.getRenderBoundingRadius(bodyRenderScale))
+            {
+                body.draw(_localShadowMapTechPtr->_shaderProgramTechMap,
+                          (*snapshot)[index].state, Body::RenderType::SHADOW,
+                          _distanceScale, bodyRenderScale);
+            }
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
 
     //---Draw body
@@ -241,12 +335,31 @@ void GlSimulation::paintGL()
 
     //---Set Common Variable
     int shadowMapLocation = _shaderProgrammBody.uniformLocation("PointShadowMap");
-    int shadowMapTexutreUnit = 13;
     if (shadowMapLocation >= 0)
     {
-        glUniform1i(shadowMapLocation, shadowMapTexutreUnit);
-        _shadowMapTechPtr->_shadowMapFBO->BindForReading(GL_TEXTURE0 + shadowMapTexutreUnit);
+        glUniform1i(shadowMapLocation, GlobalShadowTextureUnit);
+        _shadowMapTechPtr->_shadowMapFBO->BindForReading(
+            GL_TEXTURE0 + GlobalShadowTextureUnit);
     }
+
+    const int localShadowMapLocation = _shaderProgrammBody.uniformLocation("LocalShadowMap");
+    _localShadowMapTechPtr->preapeforReadingShadowMap(
+        LocalShadowTextureUnit, localShadowMapLocation);
+
+    const int localLightSpaceLocation =
+        _shaderProgrammBody.uniformLocation("localLightSpaceMatrix");
+    if (localLightSpaceLocation >= 0)
+        glUniformMatrix4fv(localLightSpaceLocation, 1, GL_FALSE,
+                           glm::value_ptr(localLightSpace));
+
+    const int localShadowEnabledLocation =
+        _shaderProgrammBody.uniformLocation("localShadowEnabled");
+    if (localShadowEnabledLocation >= 0)
+        glUniform1i(localShadowEnabledLocation, localShadowEnabled ? 1 : 0);
+
+    const int lightPositionLocation = _shaderProgrammBody.uniformLocation("lightPosition");
+    if (lightPositionLocation >= 0)
+        glUniform3fv(lightPositionLocation, 1, lightPosition.data());
 
     int far_planeLocaction_BodyShader = _shaderProgrammBody.uniformLocation("far_plane");
     if (far_planeLocaction_BodyShader >= 0)
@@ -288,9 +401,12 @@ void GlSimulation::paintGL()
         glUniform3fv(camMatrixLocaction, 1, camPos.data());
     }
 
-    for (auto &body : _world->_bodies)
+    for (std::size_t index = 0; index < bodyCount; ++index)
     {
-        body.draw(_shaderProgrammBody, Body::RenderType::NORMAL,
+        if ((*snapshot)[index].id != _renderBodyIds[index])
+            continue;
+        Body &body = _renderBodies[index];
+        body.draw(_shaderProgrammBody, (*snapshot)[index].state, Body::RenderType::NORMAL,
                   _distanceScale, renderScaleFor(body));
     }
 }
@@ -516,12 +632,17 @@ void GlSimulation::readBodiesFromJson(std::string jsonName)
         if (!name || name->empty() || !configuredPath || configuredPath->empty())
             throw std::runtime_error("Each body entry must contain non-empty 'name' and 'jsonPath' fields");
 
-        const std::filesystem::path settingsFile(*configuredPath);
-        Body newElement(context(), resourcePath(std::filesystem::path("settings") / settingsFile.filename()), *name);
-        _world->_bodies.emplace_back(std::move(newElement));
+        const std::filesystem::path bodyPath =
+            (std::filesystem::path(jsonName).parent_path() / *configuredPath).lexically_normal();
+        Body newElement(context(), bodyPath.string(), *name);
+        const BodyId bodyId = _world->addBody(
+            newElement.getMass(), newElement.getBodyKinematicParametrs());
+        _collisionPipeline->registerSurface(bodyId, newElement.getCollisionSurface());
+        _renderBodies.emplace_back(std::move(newElement));
+        _renderBodyIds.push_back(bodyId);
     }
 
-    if (_world->_bodies.empty())
+    if (_renderBodies.empty())
         throw std::runtime_error("BodiesList.json contains no bodies");
 }
 
@@ -597,7 +718,8 @@ void GlSimulation::readSettings(std::string jsonName)
 void GlSimulation::resizeGL(int width, int height)
 {
     _cam.setAspectRatio(static_cast<float>(width) / static_cast<float>(height));
-    _shadowMapTechPtr->resize(width, height);
+    if (_rendererReady && _shadowMapTechPtr)
+        _shadowMapTechPtr->resize(width, height);
     glViewport(0, 0, GLint(width), GLint(height));
 
     // std::cerr << "Resize. " << size().width() << " " << size().height() << "\n";

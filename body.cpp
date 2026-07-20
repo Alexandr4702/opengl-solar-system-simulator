@@ -3,61 +3,10 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
-
-namespace
-{
-#ifndef SOLAR_SYSTEM_RESOURCE_DIR
-#define SOLAR_SYSTEM_RESOURCE_DIR "../resources"
-#endif
-
-Eigen::Vector3d readVector3(const pt::ptree &tree, const std::string &key)
-{
-    const auto values = tree.get_child_optional(key);
-    if (!values || values->size() != 3)
-        throw std::runtime_error("Field '" + key + "' must contain exactly 3 numbers");
-
-    Eigen::Vector3d result;
-    auto value = values->begin();
-    for (Eigen::Index index = 0; index < 3; ++index, ++value)
-        result[index] = value->second.get_value<double>();
-
-    if (!result.allFinite())
-        throw std::runtime_error("Field '" + key + "' contains a non-finite value");
-    return result;
-}
-
-Eigen::Quaterniond readQuaternion(const pt::ptree &tree, const std::string &key)
-{
-    const auto values = tree.get_child_optional(key);
-    if (!values || values->size() != 4)
-        throw std::runtime_error("Field '" + key + "' must contain exactly 4 numbers");
-
-    auto value = values->begin();
-    const double w = (value++)->second.get_value<double>();
-    const double x = (value++)->second.get_value<double>();
-    const double y = (value++)->second.get_value<double>();
-    const double z = value->second.get_value<double>();
-    Eigen::Quaterniond result(w, x, y, z);
-    if (!result.coeffs().allFinite() || result.norm() <= 0.0)
-        throw std::runtime_error("Field '" + key + "' contains an invalid quaternion");
-    return result.normalized();
-}
-
-std::string modelResourcePath(const std::string &configuredPath)
-{
-    std::string normalized = std::filesystem::path(configuredPath).generic_string();
-    const std::string marker = "models/";
-    const std::size_t markerPosition = normalized.find(marker);
-    if (markerPosition == std::string::npos)
-        throw std::runtime_error("Model path must point inside the resources/models directory: " + configuredPath);
-
-    return (std::filesystem::path(SOLAR_SYSTEM_RESOURCE_DIR) /
-            std::filesystem::path(normalized.substr(markerPosition))).lexically_normal().string();
-}
-}
 
 Body::Body(QOpenGLContext *context) : ctx(context)
 {
@@ -68,76 +17,191 @@ Body::Body(QOpenGLContext *context, std::string filename, std::string objectName
     pt::ptree settingsTree;
     read_json(filename, settingsTree);
 
-    m_KinematicParametrs.postition = readVector3(settingsTree, "position");
-    m_KinematicParametrs.velocity = readVector3(settingsTree, "velocity");
-    m_KinematicParametrs.orientation = readQuaternion(settingsTree, "quaternion");
-    m_KinematicParametrs.angularVelocity = readVector3(settingsTree, "angularVelocity");
-    scale = settingsTree.get_child_optional("visualScale")
-                ? readVector3(settingsTree, "visualScale")
-                : readVector3(settingsTree, "scale");
+    auto positionIt = settingsTree.find("position");
+    auto velocityIt = settingsTree.find("velocity");
+    auto quaternionIt = settingsTree.find("quaternion");
+    auto angularVelocityIt = settingsTree.find("angularVelocity");
+    auto massIt = settingsTree.find("mass");
+    auto scaleIt = settingsTree.find("scale");
+    auto visualScaleIt = settingsTree.find("visualScale");
+    auto castsShadowsIt = settingsTree.find("castsShadows");
+    auto modelPathIt = settingsTree.find("modelPath");
+    auto roleIt = settingsTree.find("role");
 
-    mass = settingsTree.get<double>("mass");
+    if (positionIt == settingsTree.not_found() || velocityIt == settingsTree.not_found() ||
+        quaternionIt == settingsTree.not_found() || angularVelocityIt == settingsTree.not_found() ||
+        massIt == settingsTree.not_found() || scaleIt == settingsTree.not_found() ||
+        castsShadowsIt == settingsTree.not_found() || modelPathIt == settingsTree.not_found() ||
+        roleIt == settingsTree.not_found())
+        throw std::runtime_error("Body configuration is missing required fields: " + filename);
+
+    const std::string roleName = roleIt->second.get_value<std::string>();
+    if (roleName == "star")
+        role = Role::Star;
+    else if (roleName == "planet")
+        role = Role::Planet;
+    else if (roleName == "naturalSatellite")
+        role = Role::NaturalSatellite;
+    else if (roleName == "spacecraft")
+        role = Role::Spacecraft;
+    else
+        throw std::runtime_error("Unknown body role '" + roleName + "' in " + filename);
+
+    const auto requireArraySize = [&filename](const pt::ptree &values, std::size_t expected,
+                                               const char *field) {
+        if (values.size() != expected)
+            throw std::runtime_error("Invalid " + std::string(field) + " in " + filename);
+    };
+    requireArraySize(positionIt->second, 3, "position");
+    requireArraySize(velocityIt->second, 3, "velocity");
+    requireArraySize(quaternionIt->second, 4, "quaternion");
+    requireArraySize(angularVelocityIt->second, 3, "angularVelocity");
+    requireArraySize(scaleIt->second, 3, "scale");
+    if (visualScaleIt != settingsTree.not_found())
+        requireArraySize(visualScaleIt->second, 3, "visualScale");
+
+    m_KinematicParametrs.postition[0] = std::next(positionIt->second.begin(), 0)->second.get_value<double>();
+    m_KinematicParametrs.postition[1] = std::next(positionIt->second.begin(), 1)->second.get_value<double>();
+    m_KinematicParametrs.postition[2] = std::next(positionIt->second.begin(), 2)->second.get_value<double>();
+
+    m_KinematicParametrs.velocity[0] = std::next(velocityIt->second.begin(), 0)->second.get_value<double>();
+    m_KinematicParametrs.velocity[1] = std::next(velocityIt->second.begin(), 1)->second.get_value<double>();
+    m_KinematicParametrs.velocity[2] = std::next(velocityIt->second.begin(), 2)->second.get_value<double>();
+
+    m_KinematicParametrs.orientation.w() = std::next(quaternionIt->second.begin(), 0)->second.get_value<double>();
+    m_KinematicParametrs.orientation.x() = std::next(quaternionIt->second.begin(), 1)->second.get_value<double>();
+    m_KinematicParametrs.orientation.y() = std::next(quaternionIt->second.begin(), 2)->second.get_value<double>();
+    m_KinematicParametrs.orientation.z() = std::next(quaternionIt->second.begin(), 3)->second.get_value<double>();
+    if (!m_KinematicParametrs.orientation.coeffs().allFinite() ||
+        m_KinematicParametrs.orientation.norm() <= 0.0)
+        throw std::runtime_error("Invalid quaternion in " + filename);
+    m_KinematicParametrs.orientation.normalize();
+
+    m_KinematicParametrs.angularVelocity[0] = std::next(angularVelocityIt->second.begin(), 0)->second.get_value<double>();
+    m_KinematicParametrs.angularVelocity[1] = std::next(angularVelocityIt->second.begin(), 1)->second.get_value<double>();
+    m_KinematicParametrs.angularVelocity[2] = std::next(angularVelocityIt->second.begin(), 2)->second.get_value<double>();
+
+    Eigen::Vector3d physicalScale;
+    physicalScale[0] = std::next(scaleIt->second.begin(), 0)->second.get_value<double>();
+    physicalScale[1] = std::next(scaleIt->second.begin(), 1)->second.get_value<double>();
+    physicalScale[2] = std::next(scaleIt->second.begin(), 2)->second.get_value<double>();
+    scale = physicalScale;
+
+    if (visualScaleIt != settingsTree.not_found())
+    {
+        scale[0] = std::next(visualScaleIt->second.begin(), 0)->second.get_value<double>();
+        scale[1] = std::next(visualScaleIt->second.begin(), 1)->second.get_value<double>();
+        scale[2] = std::next(visualScaleIt->second.begin(), 2)->second.get_value<double>();
+    }
+
+    mass = massIt->second.get_value<double>();
     if (!std::isfinite(mass) || mass <= 0.0)
-        throw std::runtime_error("Field 'mass' must be a positive finite number");
+        throw std::runtime_error("Body mass must be finite and positive in " + filename);
 
-    m_castsShadows = settingsTree.get<bool>("castsShadows");
-    const std::string modelPath = modelResourcePath(settingsTree.get<std::string>("modelPath"));
-    if (!ImportModel(modelPath))
-        throw std::runtime_error("Unable to import model for body '" + name + "': " + modelPath);
+    m_castsShadows = castsShadowsIt->second.get_value<int>();
+
+    const std::filesystem::path bodyConfigPath(filename);
+    const std::filesystem::path modelPath =
+        (bodyConfigPath.parent_path() / modelPathIt->second.data()).lexically_normal();
+
+    collisionSurface.localScale = physicalScale;
+    collisionSurface.source = collision::ModelMeshSource{modelPath, {}};
+    if (const auto collisionConfig = settingsTree.get_child_optional("collision"))
+    {
+        collisionSurface.material.friction =
+            collisionConfig->get("material.friction", collisionSurface.material.friction);
+        collisionSurface.material.restitution =
+            collisionConfig->get("material.restitution", collisionSurface.material.restitution);
+        collisionSurface.cooking.weldTolerance =
+            collisionConfig->get("cooking.weldTolerance", collisionSurface.cooking.weldTolerance);
+        collisionSurface.cooking.rejectNonManifold =
+            collisionConfig->get("cooking.rejectNonManifold", true);
+        collisionSurface.cooking.rejectSelfIntersections =
+            collisionConfig->get("cooking.rejectSelfIntersections", true);
+
+        if (const auto surface = collisionConfig->get_child_optional("surface"))
+        {
+            const std::string sourceType = surface->get("type", "modelMesh");
+            const auto resolveAsset = [&bodyConfigPath](const std::string &path) {
+                return (bodyConfigPath.parent_path() / path).lexically_normal();
+            };
+
+            if (sourceType == "modelMesh")
+            {
+                const std::filesystem::path collisionModelPath = surface->get_optional<std::string>("path")
+                    ? resolveAsset(surface->get<std::string>("path"))
+                    : modelPath;
+                collisionSurface.source = collision::ModelMeshSource{
+                    collisionModelPath, surface->get("meshName", std::string{})};
+            }
+            else if (sourceType == "sphericalHeightMap")
+            {
+                collisionSurface.source = collision::SphericalHeightMapSource{
+                    resolveAsset(surface->get<std::string>("path")),
+                    surface->get<double>("baseRadius"),
+                    surface->get("heightScale", 1.0),
+                    surface->get("longitudeSamples", std::size_t{0}),
+                    surface->get("latitudeSamples", std::size_t{0})};
+            }
+            else if (sourceType == "planarHeightMap")
+            {
+                Eigen::Vector2d physicalSize = Eigen::Vector2d::Ones();
+                if (const auto size = surface->get_child_optional("physicalSize");
+                    size && size->size() == 2)
+                {
+                    physicalSize.x() = size->begin()->second.get_value<double>();
+                    physicalSize.y() = std::next(size->begin())->second.get_value<double>();
+                }
+                collisionSurface.source = collision::PlanarHeightMapSource{
+                    resolveAsset(surface->get<std::string>("path")),
+                    physicalSize,
+                    surface->get("heightScale", 1.0),
+                    surface->get("bottomLevel", 0.0),
+                    surface->get("xSamples", std::size_t{0}),
+                    surface->get("ySamples", std::size_t{0})};
+            }
+            else
+            {
+                throw std::runtime_error("Unknown collision surface type '" +
+                                         sourceType + "' in " + filename);
+            }
+        }
+    }
+
+    if (!ImportModel(modelPath.string()))
+        throw std::runtime_error("Unable to import model: " + modelPath.string());
 }
 
-Body::Body(Body &&body)
+Body::Body(Body &&body) noexcept
 {
     mass = body.mass;
     m_J = std::move(body.m_J);
     scale = std::move(body.scale);
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
-    m_meshes = std::move(body.m_meshes);
+    m_renderModel = std::move(body.m_renderModel);
     m_castsShadows = body.m_castsShadows;
+    role = body.role;
+    collisionSurface = std::move(body.collisionSurface);
     name = std::move(body.name);
 
     ctx = body.ctx;
     body.ctx = nullptr;
 }
 
-Body &Body::operator=(Body &&body)
+Body &Body::operator=(Body &&body) noexcept
 {
     mass = body.mass;
     m_J = std::move(body.m_J);
     scale = std::move(body.scale);
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
-    m_meshes = std::move(body.m_meshes);
+    m_renderModel = std::move(body.m_renderModel);
     m_castsShadows = body.m_castsShadows;
+    role = body.role;
+    collisionSurface = std::move(body.collisionSurface);
     name = std::move(body.name);
 
     ctx = body.ctx;
     body.ctx = nullptr;
-    return *this;
-}
-
-Body::Body(const Body &body) : m_meshes(body.m_meshes)
-{
-    mass = body.mass;
-    m_J = body.m_J;
-    scale = (body.scale);
-    m_KinematicParametrs = body.m_KinematicParametrs;
-    m_castsShadows = body.m_castsShadows;
-    name = body.name;
-
-    ctx = body.ctx;
-}
-
-Body &Body::operator=(const Body &body)
-{
-    mass = body.mass;
-    m_J = body.m_J;
-    scale = (body.scale);
-    m_KinematicParametrs = body.m_KinematicParametrs;
-    m_meshes = body.m_meshes;
-    m_castsShadows = body.m_castsShadows;
-    name = body.name;
-
-    ctx = body.ctx;
     return *this;
 }
 
@@ -147,18 +211,27 @@ Body::~Body()
 
 void Body::draw(QOpenGLShaderProgram &program, RenderType type, double distanceScale, double bodyScale)
 {
+    draw(program, getBodyKinematicParametrs(), type, distanceScale, bodyScale);
+}
+
+void Body::draw(QOpenGLShaderProgram &program, const BodyKinematicParametrs &state,
+                RenderType type, double distanceScale, double bodyScale)
+{
     if (!m_castsShadows && type == RenderType::SHADOW)
         return;
 
     if (type == RenderType::NORMAL)
-        program.setUniformValue("isLightSource", name == "Sun");
+        program.setUniformValue("isLightSource", role == Role::Star);
 
-    Eigen::Matrix4f m_matrix = getBodyMatrix(distanceScale, bodyScale).transpose();
+    Eigen::Matrix4f m_matrix = getBodyMatrix(state, distanceScale, bodyScale).transpose();
     QMatrix4x4 m_matrixQt(m_matrix.data());
     program.setUniformValue("world_matrix", m_matrixQt);
 
-    for (auto &&mesh : m_meshes)
-        mesh.draw(program);
+    if (m_renderModel)
+    {
+        for (const auto &mesh : m_renderModel->meshes)
+            mesh->draw(program);
+    }
 }
 
 void Body::update()
@@ -242,19 +315,56 @@ void Body::setBodyKinematicParametrs(BodyKinematicParametrs &&param)
 Eigen::Matrix4f Body::getBodyMatrix(double distanceScale, double bodyScale) const
 {
     std::scoped_lock guard(m_mtx);
+    return getBodyMatrix(m_KinematicParametrs, distanceScale, bodyScale);
+}
+
+Eigen::Matrix4f Body::getBodyMatrix(const BodyKinematicParametrs &state,
+                                    double distanceScale, double bodyScale) const
+{
     Eigen::Affine3d bodyMatrix;
     bodyMatrix.setIdentity();
-    bodyMatrix.translate(m_KinematicParametrs.postition * distanceScale);
-    bodyMatrix.rotate(m_KinematicParametrs.orientation);
+    bodyMatrix.translate(state.postition * distanceScale);
+    bodyMatrix.rotate(state.orientation);
     bodyMatrix.scale(scale * bodyScale);
 
     return bodyMatrix.matrix().cast<float>();
 }
 
+double Body::getRenderBoundingRadius(double bodyScale) const
+{
+    std::scoped_lock guard(m_mtx);
+    const double modelRadius = m_renderModel ? m_renderModel->boundingRadius : 0.0;
+    return modelRadius * scale.cwiseAbs().maxCoeff() * std::abs(bodyScale);
+}
+
 bool Body::ImportModel(std::string pFile)
 {
+    static std::mutex cacheMutex;
+    static std::unordered_map<std::string, std::weak_ptr<RenderModelData>> cache;
+
     Assimp::Importer importer;
-    std::filesystem::path path_to_file(pFile);
+    std::error_code pathError;
+    std::filesystem::path path_to_file = std::filesystem::weakly_canonical(pFile, pathError);
+    if (pathError)
+        path_to_file = std::filesystem::absolute(pFile).lexically_normal();
+    const std::string cacheKey =
+        std::to_string(reinterpret_cast<std::uintptr_t>(ctx)) + "|" +
+        path_to_file.generic_string();
+    {
+        std::scoped_lock cacheGuard(cacheMutex);
+        const auto cached = cache.find(cacheKey);
+        if (cached != cache.end())
+        {
+            if (std::shared_ptr<RenderModelData> model = cached->second.lock())
+            {
+                m_renderModel = std::move(model);
+                return true;
+            }
+            cache.erase(cached);
+        }
+    }
+
+    auto renderModel = std::make_shared<RenderModelData>();
 
     std::vector<std::shared_ptr<Material>> materials;
 
@@ -288,9 +398,9 @@ bool Body::ImportModel(std::string pFile)
 
     for (uint16_t k = 0; k < scene_->mNumMeshes; k++)
     {
-        Mesh mesh(ctx);
+        auto mesh = std::make_shared<Mesh>(ctx);
         int32_t materialIndex = scene_->mMeshes[k]->mMaterialIndex;
-        mesh.m_mat = materials[materialIndex];
+        mesh->m_mat = materials[materialIndex];
 
         unsigned int texture_index = 0;
         // uint32_t matIndex = std::get<3> (materials[scene_->mMeshes[k]->mMaterialIndex - 1]);
@@ -314,26 +424,35 @@ bool Body::ImportModel(std::string pFile)
                 scene_->mMeshes[k]->mNormals[i].x,
                 scene_->mMeshes[k]->mNormals[i].y,
                 scene_->mMeshes[k]->mNormals[i].z);
-            mesh.m_vertices.push_back(vertex);
+            renderModel->boundingRadius = std::max(
+                renderModel->boundingRadius, static_cast<double>(vertex.position.norm()));
+            mesh->m_vertices.push_back(vertex);
         }
 
         for (uint32_t i = 0; i < scene_->mMeshes[k]->mNumFaces; i++)
         {
             for (uint32_t j = 0; j < scene_->mMeshes[k]->mFaces[i].mNumIndices; j++)
             {
-                mesh.m_indices.push_back(scene_->mMeshes[k]->mFaces[i].mIndices[j]);
+                mesh->m_indices.push_back(scene_->mMeshes[k]->mFaces[i].mIndices[j]);
             }
         }
 
-        mesh.m_arrayBuf->bind();
-        mesh.m_arrayBuf->allocate(mesh.m_vertices.data(), mesh.m_vertices.size() * sizeof(mesh.m_vertices[0]));
+        mesh->m_arrayBuf->bind();
+        mesh->m_arrayBuf->allocate(mesh->m_vertices.data(), mesh->m_vertices.size() * sizeof(mesh->m_vertices[0]));
 
-        mesh.m_indexBuf->bind();
-        mesh.m_indexBuf->allocate(mesh.m_indices.data(), mesh.m_indices.size() * sizeof(mesh.m_indices[0]));
+        mesh->m_indexBuf->bind();
+        mesh->m_indexBuf->allocate(mesh->m_indices.data(), mesh->m_indices.size() * sizeof(mesh->m_indices[0]));
 
-        m_meshes.push_back(std::move(mesh));
+        renderModel->meshes.push_back(std::move(mesh));
     }
 
+    if (renderModel->meshes.empty())
+        return false;
+    m_renderModel = renderModel;
+    {
+        std::scoped_lock cacheGuard(cacheMutex);
+        cache[cacheKey] = std::move(renderModel);
+    }
     return true;
 }
 

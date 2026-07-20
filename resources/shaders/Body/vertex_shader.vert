@@ -9,6 +9,7 @@ uniform mat4 world_matrix;
 uniform mat4 view_matrix;
 uniform mat4 projective_matrix;
 uniform mat4 light_matrix;
+uniform mat4 localLightSpaceMatrix;
 // uniform mat4 vp_matrix;
 
 uniform float near_plane;
@@ -21,6 +22,7 @@ out struct data_to_pass
     vec4 positionWorld;
     vec4 posProjected;
     vec4 lightSystemCoordinateFragPos;
+    vec4 localLightSpacePos;
 
     vec4 positionCam;
 } to_fs;
@@ -41,6 +43,7 @@ void main()
     gl_Position.z = (2 * log(C * gl_Position.w + 1) / log(C * far_plane + 1) - 1) * gl_Position.w;
 
     to_fs.lightSystemCoordinateFragPos = projective_matrix * light_matrix * worldPos;
+    to_fs.localLightSpacePos = localLightSpaceMatrix * worldPos;
 
     to_fs.v_texcoord = texture_coordinate;
     to_fs.normal     = mat3(transpose(inverse(world_matrix))) * normal;

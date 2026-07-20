@@ -31,6 +31,8 @@
 #include <boost/program_options.hpp>
 
 #include "camera.h"
+#include "simulation_types.h"
+#include "collision/surface_description.h"
 
 class Material : public QOpenGLFunctions
 {
@@ -77,6 +79,7 @@ public:
 #else
                     m_colorTexture = std::make_shared<QOpenGLTexture>(m_raw_ColorTexture.mirrored());
 #endif
+                    m_raw_ColorTexture = QImage();
                }
           }
 
@@ -94,6 +97,7 @@ public:
 #else
                     m_BumpTexture = std::make_shared<QOpenGLTexture>(m_raw_BumpTexture.mirrored());
 #endif
+                    m_raw_BumpTexture = QImage();
                }
           }
      }
@@ -338,39 +342,45 @@ private:
      QOpenGLContext *m_ctx;
 };
 
+struct RenderModelData
+{
+     std::vector<std::shared_ptr<Mesh>> meshes;
+     double boundingRadius = 0.0;
+};
+
 /*
 @brief Class contains information about body and his 3d model.
 */
 class Body
 {
 public:
+     enum class Role : uint8_t
+     {
+          Star,
+          Planet,
+          NaturalSatellite,
+          Spacecraft
+     };
+
      enum class RenderType : uint8_t
      {
           SHADOW,
           NORMAL,
      };
 
-     struct BodyKinematicParametrs
-     {
-          Eigen::Vector3d postition = {0, 0, 0};
-          Eigen::Vector3d velocity = {0, 0, 0};
-          Eigen::Vector3d acceleration = {0, 0, 0};
-          Eigen::Vector3d force = {0, 0, 0};
-
-          Eigen::Quaterniond orientation = Eigen::Quaterniond::Identity();
-          Eigen::Vector3d angularVelocity = {0, 0, 0};
-          Eigen::Vector3d angularAcceleration = {0, 0, 0};
-          Eigen::Vector3d torque = {0, 0, 0};
-     };
+     using BodyKinematicParametrs = BodyState;
 
      Body(QOpenGLContext *);
      Body(QOpenGLContext *, std::string filename, std::string objectName);
-     Body(Body &&);
-     Body &operator=(Body &&);
-     Body(const Body &);
-     Body &operator=(const Body &);
+     Body(Body &&) noexcept;
+     Body &operator=(Body &&) noexcept;
+     Body(const Body &) = delete;
+     Body &operator=(const Body &) = delete;
      ~Body();
      void draw(QOpenGLShaderProgram &program, RenderType type = RenderType::NORMAL,
+               double distanceScale = 1.0, double bodyScale = 1.0);
+     void draw(QOpenGLShaderProgram &program, const BodyKinematicParametrs &state,
+               RenderType type = RenderType::NORMAL,
                double distanceScale = 1.0, double bodyScale = 1.0);
      void update();
 
@@ -393,10 +403,18 @@ public:
      void setBodyScale(Eigen::Vector3d &&scale);
 
      Eigen::Matrix4f getBodyMatrix(double distanceScale = 1.0, double bodyScale = 1.0) const;
+     Eigen::Matrix4f getBodyMatrix(const BodyKinematicParametrs &state,
+                                   double distanceScale = 1.0, double bodyScale = 1.0) const;
+     double getRenderBoundingRadius(double bodyScale = 1.0) const;
 
      const std::string &getName() const
      {
           return name;
+     }
+     Role getRole() const { return role; }
+     const collision::CollisionSurfaceDescription &getCollisionSurface() const
+     {
+          return collisionSurface;
      }
 
      const double &getMass() const { return mass; }
@@ -406,11 +424,13 @@ private:
      bool ImportTestModel();
 
 private:
-     QOpenGLContext *ctx;
+     QOpenGLContext *ctx = nullptr;
 
      Eigen::Matrix3d m_J;
-     double mass;
+     double mass = 0.0;
      std::string name;
+     Role role = Role::Planet;
+     collision::CollisionSurfaceDescription collisionSurface;
 
      Eigen::Vector3d scale = {1, 1, 1};
 
@@ -421,8 +441,7 @@ private:
 
      mutable std::mutex m_mtx;
      bool m_castsShadows = true;
-
-     std::vector<Mesh> m_meshes;
+     std::shared_ptr<RenderModelData> m_renderModel;
 };
 
 #endif // BODY_H

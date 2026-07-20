@@ -4,10 +4,11 @@
     "quaternion": [1.0, 0, 0, 0],
     "angularVelocity": [0, 0.004375269513904, 0],
     "mass": 1.0,
+    "role": "planet",
     "shaderName": "EathShader",
     "scale": [1, 1, 1],
     "type": "Planet",
     "castsShadows": 1,
-    "modelPath": "../resources/models/Earth/Earth.obj",
+    "modelPath": "../models/Earth/Earth.obj",
     "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0 ,0, 1]]
 }

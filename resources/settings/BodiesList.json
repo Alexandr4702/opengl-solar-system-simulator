@@ -2,47 +2,47 @@
     "bodies": [
     {
         "name": "Earth",
-        "jsonPath": "../resources/settings/Earth.json"
+        "jsonPath": "Earth.json"
     },
     {
         "name": "Sun",
-        "jsonPath": "../resources/settings/Sun.json"
+        "jsonPath": "Sun.json"
     },
     {
         "name": "Mercury",
-        "jsonPath": "../resources/settings/Mercury.json"
+        "jsonPath": "Mercury.json"
     },
     {
         "name": "Venus",
-        "jsonPath": "../resources/settings/Venus.json"
+        "jsonPath": "Venus.json"
     },
     {
         "name": "Mars",
-        "jsonPath": "../resources/settings/Mars.json"
+        "jsonPath": "Mars.json"
     },
     {
         "name": "Jupiter",
-        "jsonPath": "../resources/settings/Jupiter.json"
+        "jsonPath": "Jupiter.json"
     },
     {
         "name": "Saturn",
-        "jsonPath": "../resources/settings/Saturn.json"
+        "jsonPath": "Saturn.json"
     },
     {
         "name": "Uranus",
-        "jsonPath": "../resources/settings/Uranus.json"
+        "jsonPath": "Uranus.json"
     },
     {
         "name": "Moon",
-        "jsonPath": "../resources/settings/Moon.json"
+        "jsonPath": "Moon.json"
     },
     {
         "name": "Neptune",
-        "jsonPath": "../resources/settings/Neptune.json"
+        "jsonPath": "Neptune.json"
     },
     {
         "name": "Cubesat6u",
-        "jsonPath": "../resources/settings/Sattelite.json"
+        "jsonPath": "Sattelite.json"
     }
     ]
 

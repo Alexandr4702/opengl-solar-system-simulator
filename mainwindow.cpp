@@ -34,8 +34,8 @@ Mainwindow::Mainwindow()
     auto *mainLayout = new QHBoxLayout(this);
     mainLayout->setContentsMargins(0, 0, 0, 0);
 
-    _simulation = std::make_shared<GlSimulation>(this);
-    mainLayout->addWidget(_simulation.get(), 1);
+    _simulation = new GlSimulation(this);
+    mainLayout->addWidget(_simulation, 1);
     const auto &initialScales = _simulation->initialScaleSettings();
     const int defaultTimeSliderValue = initialScales.time <= 0.0
                                            ? 0

@@ -4,10 +4,11 @@
     "quaternion": [1.0, 0, 0, 0],
     "angularVelocity": [0, -0.006075, 0],
     "mass": 14.5357565650122,
+    "role": "planet",
     "shaderName": "PlanetShader",
     "scale": [0.00796170145973944, 0.00796170145973944, 0.00796170145973944],
     "type": "Planet",
     "castsShadows": 1,
-    "modelPath": "../resources/models/Uranus/Uranus.glb",
+    "modelPath": "../models/Uranus/Uranus.glb",
     "tensorOfInertion": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
 }

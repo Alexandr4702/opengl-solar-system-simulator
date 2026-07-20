@@ -105,6 +105,12 @@ void Camera::ScaleCam(Eigen::Vector3d &scal)
     scale += scal;
 }
 
+Camera::CamParametrs Camera::getCamParametrs() const
+{
+    std::scoped_lock guard(mtx);
+    return m_cam_params;
+}
+
 void Camera::setScaleCam(const Eigen::Vector3d &scal)
 {
     std::scoped_lock guard(mtx);
@@ -124,11 +130,18 @@ Eigen::Matrix4d Camera::getCameraMatrix() const
 
 Eigen::Matrix4f Camera::getCameraProjectiveMatrix() const
 {
-    return (projectiveMatrix * getCameraMatrix()).cast<float>();
+    std::scoped_lock guard(mtx);
+    Eigen::Affine3d cameraMatrix;
+    cameraMatrix.setIdentity();
+    cameraMatrix.scale(scale);
+    cameraMatrix.rotate(rotation);
+    cameraMatrix.translate(translation);
+    return (projectiveMatrix * cameraMatrix.matrix()).cast<float>();
 }
 
 void Camera::printCameraParam(std::ostream &out) const
 {
+    std::scoped_lock guard(mtx);
     out << translation.transpose() << "\r\n";
     out << rotation << "\r\n";
 }

@@ -54,10 +54,7 @@ public:
     Eigen::Matrix4f getCameraProjectiveMatrix() const;
     void printCameraParam(std::ostream &out) const;
     void StartRotation(Eigen::Vector2d &mouseCoord);
-    const CamParametrs &getCamParametrs() const
-    {
-        return m_cam_params;
-    }
+    CamParametrs getCamParametrs() const;
 
     static Eigen::Matrix4d projective_matrix(const CamParametrs &param);
     static Eigen::Matrix4d projective_matrix(float fovY, float aspectRatio, float zNear, float zFar);
