@@ -135,6 +135,7 @@ int main()
         assert(mesh->boundingRadius > 0.0);
         assert(mesh->localBounds.minimum.allFinite());
         assert(mesh->localBounds.maximum.allFinite());
+        assert(cooker.cook(surface) == mesh);
     }
 
     {

@@ -8,7 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <iomanip>
 #include <limits>
+#include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -419,6 +422,28 @@ bool convexContact(const SimulationBody &first, const CookedTriangleMesh &firstM
         return false;
     return epa(first, firstMesh, second, secondMesh, std::move(simplex), contact);
 }
+
+std::string cookingCacheKey(const ModelMeshSource &source,
+                            const CollisionSurfaceDescription &description)
+{
+    std::error_code pathError;
+    std::filesystem::path normalizedPath =
+        std::filesystem::weakly_canonical(source.modelPath, pathError);
+    if (pathError)
+        normalizedPath = std::filesystem::absolute(source.modelPath).lexically_normal();
+    std::ostringstream key;
+    key << normalizedPath.generic_string() << '|' << source.meshName
+        << std::setprecision(17) << '|'
+        << description.localScale.x() << ','
+        << description.localScale.y() << ','
+        << description.localScale.z() << '|'
+        << description.cooking.weldTolerance << '|'
+        << description.cooking.rejectNonManifold << '|'
+        << description.cooking.rejectSelfIntersections << '|'
+        << description.cooking.buildAdjacency << '|'
+        << description.cooking.buildAccelerationStructure;
+    return key.str();
+}
 } // namespace
 
 CookedTriangleMeshPtr AssimpMeshCooker::cook(
@@ -430,6 +455,20 @@ CookedTriangleMeshPtr AssimpMeshCooker::cook(
             "The built-in mesh cooker currently supports modelMesh surfaces only");
     if (modelSource->modelPath.empty())
         throw std::invalid_argument("Collision model path must not be empty");
+
+    static std::mutex cacheMutex;
+    static std::unordered_map<std::string, std::weak_ptr<const CookedTriangleMesh>> cache;
+    const std::string cacheKey = cookingCacheKey(*modelSource, description);
+    {
+        std::scoped_lock cacheGuard(cacheMutex);
+        const auto cached = cache.find(cacheKey);
+        if (cached != cache.end())
+        {
+            if (CookedTriangleMeshPtr mesh = cached->second.lock())
+                return mesh;
+            cache.erase(cached);
+        }
+    }
 
     Assimp::Importer importer;
     const aiScene *scene = importer.ReadFile(
@@ -476,6 +515,10 @@ CookedTriangleMeshPtr AssimpMeshCooker::cook(
     if (!std::isfinite(cooked->boundingRadius) || cooked->boundingRadius <= 0.0)
         throw std::runtime_error("Collision model has a zero or invalid extent");
 
+    {
+        std::scoped_lock cacheGuard(cacheMutex);
+        cache[cacheKey] = cooked;
+    }
     return cooked;
 }
 

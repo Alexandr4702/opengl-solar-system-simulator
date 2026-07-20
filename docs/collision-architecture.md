@@ -99,6 +99,11 @@ contact response. Concave objects should use convex decomposition or a future
 triangle/BVH detector, which can replace this implementation through
 `ICollisionDetector` without changing `World` or the impulse solver.
 
+Cooked hulls are cached by canonical model path, selected mesh, physical scale,
+and cooking options. Repeated instances share the immutable hull. Rendering has
+a separate per-OpenGL-context model cache, so repeated bodies also share mesh
+buffers, materials, and textures while retaining independent transforms.
+
 ## Continuous collision detection
 
 At high time scales, broad-phase proxies cover the swept interval. Candidate

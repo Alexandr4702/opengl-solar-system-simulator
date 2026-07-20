@@ -3,6 +3,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace pt = boost ::property_tree;
 namespace po = boost::program_options;
@@ -177,11 +178,10 @@ Body::Body(Body &&body) noexcept
     m_J = std::move(body.m_J);
     scale = std::move(body.scale);
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
-    m_meshes = std::move(body.m_meshes);
+    m_renderModel = std::move(body.m_renderModel);
     m_castsShadows = body.m_castsShadows;
     role = body.role;
     collisionSurface = std::move(body.collisionSurface);
-    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = std::move(body.name);
 
     ctx = body.ctx;
@@ -194,11 +194,10 @@ Body &Body::operator=(Body &&body) noexcept
     m_J = std::move(body.m_J);
     scale = std::move(body.scale);
     m_KinematicParametrs = std::move(body.m_KinematicParametrs);
-    m_meshes = std::move(body.m_meshes);
+    m_renderModel = std::move(body.m_renderModel);
     m_castsShadows = body.m_castsShadows;
     role = body.role;
     collisionSurface = std::move(body.collisionSurface);
-    m_modelBoundingRadius = body.m_modelBoundingRadius;
     name = std::move(body.name);
 
     ctx = body.ctx;
@@ -228,8 +227,11 @@ void Body::draw(QOpenGLShaderProgram &program, const BodyKinematicParametrs &sta
     QMatrix4x4 m_matrixQt(m_matrix.data());
     program.setUniformValue("world_matrix", m_matrixQt);
 
-    for (auto &&mesh : m_meshes)
-        mesh.draw(program);
+    if (m_renderModel)
+    {
+        for (const auto &mesh : m_renderModel->meshes)
+            mesh->draw(program);
+    }
 }
 
 void Body::update()
@@ -331,13 +333,38 @@ Eigen::Matrix4f Body::getBodyMatrix(const BodyKinematicParametrs &state,
 double Body::getRenderBoundingRadius(double bodyScale) const
 {
     std::scoped_lock guard(m_mtx);
-    return m_modelBoundingRadius * scale.cwiseAbs().maxCoeff() * std::abs(bodyScale);
+    const double modelRadius = m_renderModel ? m_renderModel->boundingRadius : 0.0;
+    return modelRadius * scale.cwiseAbs().maxCoeff() * std::abs(bodyScale);
 }
 
 bool Body::ImportModel(std::string pFile)
 {
+    static std::mutex cacheMutex;
+    static std::unordered_map<std::string, std::weak_ptr<RenderModelData>> cache;
+
     Assimp::Importer importer;
-    std::filesystem::path path_to_file(pFile);
+    std::error_code pathError;
+    std::filesystem::path path_to_file = std::filesystem::weakly_canonical(pFile, pathError);
+    if (pathError)
+        path_to_file = std::filesystem::absolute(pFile).lexically_normal();
+    const std::string cacheKey =
+        std::to_string(reinterpret_cast<std::uintptr_t>(ctx)) + "|" +
+        path_to_file.generic_string();
+    {
+        std::scoped_lock cacheGuard(cacheMutex);
+        const auto cached = cache.find(cacheKey);
+        if (cached != cache.end())
+        {
+            if (std::shared_ptr<RenderModelData> model = cached->second.lock())
+            {
+                m_renderModel = std::move(model);
+                return true;
+            }
+            cache.erase(cached);
+        }
+    }
+
+    auto renderModel = std::make_shared<RenderModelData>();
 
     std::vector<std::shared_ptr<Material>> materials;
 
@@ -371,9 +398,9 @@ bool Body::ImportModel(std::string pFile)
 
     for (uint16_t k = 0; k < scene_->mNumMeshes; k++)
     {
-        Mesh mesh(ctx);
+        auto mesh = std::make_shared<Mesh>(ctx);
         int32_t materialIndex = scene_->mMeshes[k]->mMaterialIndex;
-        mesh.m_mat = materials[materialIndex];
+        mesh->m_mat = materials[materialIndex];
 
         unsigned int texture_index = 0;
         // uint32_t matIndex = std::get<3> (materials[scene_->mMeshes[k]->mMaterialIndex - 1]);
@@ -397,28 +424,35 @@ bool Body::ImportModel(std::string pFile)
                 scene_->mMeshes[k]->mNormals[i].x,
                 scene_->mMeshes[k]->mNormals[i].y,
                 scene_->mMeshes[k]->mNormals[i].z);
-            m_modelBoundingRadius = std::max(
-                m_modelBoundingRadius, static_cast<double>(vertex.position.norm()));
-            mesh.m_vertices.push_back(vertex);
+            renderModel->boundingRadius = std::max(
+                renderModel->boundingRadius, static_cast<double>(vertex.position.norm()));
+            mesh->m_vertices.push_back(vertex);
         }
 
         for (uint32_t i = 0; i < scene_->mMeshes[k]->mNumFaces; i++)
         {
             for (uint32_t j = 0; j < scene_->mMeshes[k]->mFaces[i].mNumIndices; j++)
             {
-                mesh.m_indices.push_back(scene_->mMeshes[k]->mFaces[i].mIndices[j]);
+                mesh->m_indices.push_back(scene_->mMeshes[k]->mFaces[i].mIndices[j]);
             }
         }
 
-        mesh.m_arrayBuf->bind();
-        mesh.m_arrayBuf->allocate(mesh.m_vertices.data(), mesh.m_vertices.size() * sizeof(mesh.m_vertices[0]));
+        mesh->m_arrayBuf->bind();
+        mesh->m_arrayBuf->allocate(mesh->m_vertices.data(), mesh->m_vertices.size() * sizeof(mesh->m_vertices[0]));
 
-        mesh.m_indexBuf->bind();
-        mesh.m_indexBuf->allocate(mesh.m_indices.data(), mesh.m_indices.size() * sizeof(mesh.m_indices[0]));
+        mesh->m_indexBuf->bind();
+        mesh->m_indexBuf->allocate(mesh->m_indices.data(), mesh->m_indices.size() * sizeof(mesh->m_indices[0]));
 
-        m_meshes.push_back(std::move(mesh));
+        renderModel->meshes.push_back(std::move(mesh));
     }
 
+    if (renderModel->meshes.empty())
+        return false;
+    m_renderModel = renderModel;
+    {
+        std::scoped_lock cacheGuard(cacheMutex);
+        cache[cacheKey] = std::move(renderModel);
+    }
     return true;
 }
 

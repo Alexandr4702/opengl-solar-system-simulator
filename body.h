@@ -79,6 +79,7 @@ public:
 #else
                     m_colorTexture = std::make_shared<QOpenGLTexture>(m_raw_ColorTexture.mirrored());
 #endif
+                    m_raw_ColorTexture = QImage();
                }
           }
 
@@ -96,6 +97,7 @@ public:
 #else
                     m_BumpTexture = std::make_shared<QOpenGLTexture>(m_raw_BumpTexture.mirrored());
 #endif
+                    m_raw_BumpTexture = QImage();
                }
           }
      }
@@ -340,6 +342,12 @@ private:
      QOpenGLContext *m_ctx;
 };
 
+struct RenderModelData
+{
+     std::vector<std::shared_ptr<Mesh>> meshes;
+     double boundingRadius = 0.0;
+};
+
 /*
 @brief Class contains information about body and his 3d model.
 */
@@ -433,9 +441,7 @@ private:
 
      mutable std::mutex m_mtx;
      bool m_castsShadows = true;
-     double m_modelBoundingRadius = 0.0;
-
-     std::vector<Mesh> m_meshes;
+     std::shared_ptr<RenderModelData> m_renderModel;
 };
 
 #endif // BODY_H
