@@ -186,7 +186,7 @@ int main()
         pt::ptree bodyList;
         pt::read_json((settingsRoot / "BodiesList.json").string(), bodyList);
         collision::AssimpMeshCooker cooker;
-        collision::BoundingSphereCollisionDetector detector;
+        collision::ConvexHullCollisionDetector detector;
         std::vector<SimulationBody> configuredBodies;
         BodyId configuredBodyId = 1;
         for (const auto &bodyEntry : bodyList.get_child("bodies"))

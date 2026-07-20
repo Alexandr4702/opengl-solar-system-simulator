@@ -268,7 +268,7 @@ bool gjk(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
     simplex = {support(first, firstMesh, second, secondMesh, direction)};
     direction = -simplex.back().minkowski;
 
-    for (int iteration = 0; iteration < 48; ++iteration)
+    for (int iteration = 0; iteration < 32; ++iteration)
     {
         if (direction.squaredNorm() <= 1.0e-20)
             return true;
@@ -287,6 +287,7 @@ struct EpaFace
     std::array<int, 3> indices{};
     Eigen::Vector3d normal = Eigen::Vector3d::UnitX();
     double distance = 0.0;
+    bool valid = false;
 };
 
 EpaFace makeFace(const std::vector<SupportPoint> &vertices, int first, int second,
@@ -308,6 +309,7 @@ EpaFace makeFace(const std::vector<SupportPoint> &vertices, int first, int secon
     }
     face.normal = normal;
     face.distance = distance;
+    face.valid = std::isfinite(distance) && normal.allFinite();
     return face;
 }
 
@@ -338,11 +340,59 @@ bool epa(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
 {
     if (vertices.size() != 4)
         return false;
-    std::vector<EpaFace> faces = {
-        makeFace(vertices, 0, 1, 2), makeFace(vertices, 0, 3, 1),
-        makeFace(vertices, 0, 2, 3), makeFace(vertices, 1, 3, 2)};
+    std::vector<EpaFace> faces;
+    const auto appendFace = [&faces, &vertices](int first, int second, int third) {
+        EpaFace face = makeFace(vertices, first, second, third);
+        if (face.valid)
+            faces.push_back(face);
+    };
+    appendFace(0, 1, 2);
+    appendFace(0, 3, 1);
+    appendFace(0, 2, 3);
+    appendFace(1, 3, 2);
 
-    for (int iteration = 0; iteration < 64; ++iteration)
+    const auto writeContact = [&vertices, &first, &second, &contact](
+                                  const EpaFace &face) {
+        if (!face.valid || face.indices[0] < 0 || face.indices[1] < 0 ||
+            face.indices[2] < 0 ||
+            static_cast<std::size_t>(face.indices[0]) >= vertices.size() ||
+            static_cast<std::size_t>(face.indices[1]) >= vertices.size() ||
+            static_cast<std::size_t>(face.indices[2]) >= vertices.size())
+            return false;
+
+        Eigen::Vector3d normal = face.normal;
+        const Eigen::Vector3d centerDirection =
+            second.state.postition - first.state.postition;
+        if (normal.dot(centerDirection) < 0.0)
+            normal = -normal;
+        const Eigen::Vector3d projected = face.normal * face.distance;
+        const SupportPoint &a = vertices[face.indices[0]];
+        const SupportPoint &b = vertices[face.indices[1]];
+        const SupportPoint &c = vertices[face.indices[2]];
+        Eigen::Vector3d weights = barycentric(
+            projected, a.minkowski, b.minkowski, c.minkowski);
+        weights = weights.cwiseMax(0.0);
+        const double weightSum = weights.sum();
+        if (weightSum > 1.0e-12)
+            weights /= weightSum;
+        else
+            weights = Eigen::Vector3d::Constant(1.0 / 3.0);
+        const Eigen::Vector3d firstPoint =
+            weights.x() * a.first + weights.y() * b.first + weights.z() * c.first;
+        const Eigen::Vector3d secondPoint =
+            weights.x() * a.second + weights.y() * b.second + weights.z() * c.second;
+        contact.worldNormal = normal;
+        contact.penetrationDepth = std::max(0.0, face.distance);
+        contact.worldPosition = 0.5 * (firstPoint + secondPoint);
+        return contact.worldNormal.allFinite() &&
+               contact.worldPosition.allFinite() &&
+               std::isfinite(contact.penetrationDepth);
+    };
+
+    constexpr std::size_t maximumVertices = 64;
+    constexpr std::size_t maximumFaces = 128;
+
+    for (int iteration = 0; iteration < 32; ++iteration)
     {
         const auto closest = std::min_element(
             faces.begin(), faces.end(),
@@ -356,32 +406,15 @@ bool epa(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
             first, firstMesh, second, secondMesh, closestFace.normal);
         const double supportDistance = next.minkowski.dot(closestFace.normal);
         if (supportDistance - closestFace.distance <= 1.0e-6)
-        {
-            Eigen::Vector3d normal = closestFace.normal;
-            const Eigen::Vector3d centerDirection =
-                second.state.postition - first.state.postition;
-            if (normal.dot(centerDirection) < 0.0)
-                normal = -normal;
-            const Eigen::Vector3d projected =
-                closestFace.normal * closestFace.distance;
-            const SupportPoint &a = vertices[closestFace.indices[0]];
-            const SupportPoint &b = vertices[closestFace.indices[1]];
-            const SupportPoint &c = vertices[closestFace.indices[2]];
-            Eigen::Vector3d weights = barycentric(
-                projected, a.minkowski, b.minkowski, c.minkowski);
-            weights = weights.cwiseMax(0.0);
-            const double weightSum = weights.sum();
-            if (weightSum > 1.0e-12)
-                weights /= weightSum;
-            const Eigen::Vector3d firstPoint =
-                weights.x() * a.first + weights.y() * b.first + weights.z() * c.first;
-            const Eigen::Vector3d secondPoint =
-                weights.x() * a.second + weights.y() * b.second + weights.z() * c.second;
-            contact.worldNormal = normal;
-            contact.penetrationDepth = std::max(0.0, closestFace.distance);
-            contact.worldPosition = 0.5 * (firstPoint + secondPoint);
-            return true;
-        }
+            return writeContact(closestFace);
+
+        const bool duplicateSupport = std::any_of(
+            vertices.begin(), vertices.end(), [&next](const SupportPoint &existing) {
+                return (existing.minkowski - next.minkowski).squaredNorm() <= 1.0e-18;
+            });
+        if (duplicateSupport || vertices.size() >= maximumVertices ||
+            faces.size() >= maximumFaces)
+            return writeContact(closestFace);
 
         const int newIndex = static_cast<int>(vertices.size());
         vertices.push_back(next);
@@ -407,10 +440,19 @@ bool epa(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
                                return true;
                            }),
             faces.end());
+        if (faces.size() + boundary.size() > maximumFaces)
+            return writeContact(closestFace);
         for (const auto &[edgeFirst, edgeSecond] : boundary)
-            faces.push_back(makeFace(vertices, edgeFirst, edgeSecond, newIndex));
+            appendFace(edgeFirst, edgeSecond, newIndex);
     }
-    return false;
+    if (faces.empty())
+        return false;
+    const auto closest = std::min_element(
+        faces.begin(), faces.end(),
+        [](const EpaFace &left, const EpaFace &right) {
+            return left.distance < right.distance;
+        });
+    return closest != faces.end() && writeContact(*closest);
 }
 
 bool convexContact(const SimulationBody &first, const CookedTriangleMesh &firstMesh,
@@ -654,16 +696,46 @@ std::vector<OverlapRegion> ConvexHullCollisionDetector::detectOverlaps(
                                           contact);
         if (!foundContact)
         {
-            const double relativeTravel = relativeVelocity.norm() * stepDt;
+            const auto [firstSphereRadius, firstCenter] =
+                sphereAt(first, *firstGeometry.mesh);
+            const auto [secondSphereRadius, secondCenter] =
+                sphereAt(second, *secondGeometry.mesh);
+            const Eigen::Vector3d relativeCenter = secondCenter - firstCenter;
+            const double combinedRadius = firstSphereRadius + secondSphereRadius;
+            const double speedSquared = relativeVelocity.squaredNorm();
+            const double centerOffset =
+                relativeCenter.squaredNorm() - combinedRadius * combinedRadius;
+            double intervalStart = 0.0;
+            double intervalEnd = stepDt;
+            if (centerOffset > 0.0)
+            {
+                if (speedSquared <= 1.0e-20)
+                    continue;
+                const double projection = relativeCenter.dot(relativeVelocity);
+                const double discriminant = projection * projection -
+                                            speedSquared * centerOffset;
+                if (discriminant < 0.0)
+                    continue;
+                const double root = std::sqrt(discriminant);
+                intervalStart = std::max(0.0, (-projection - root) / speedSquared);
+                intervalEnd = std::min(stepDt, (-projection + root) / speedSquared);
+                if (intervalStart > intervalEnd || intervalEnd < 0.0 ||
+                    intervalStart > stepDt)
+                    continue;
+            }
+
+            const double intervalDuration = intervalEnd - intervalStart;
+            const double relativeTravel =
+                relativeVelocity.norm() * intervalDuration;
             const double samplingLength =
-                0.25 * std::max(1.0e-6, std::min(firstRadius, secondRadius));
+                0.25 * std::max(1.0e-4, std::min(firstRadius, secondRadius));
             const int sampleCount = std::clamp(
-                static_cast<int>(std::ceil(relativeTravel / samplingLength)), 1, 64);
-            double previousTime = 0.0;
+                static_cast<int>(std::ceil(relativeTravel / samplingLength)), 1, 12);
+            double previousTime = intervalStart;
             for (int sample = 1; sample <= sampleCount; ++sample)
             {
                 const double sampleTime =
-                    stepDt * static_cast<double>(sample) /
+                    intervalStart + intervalDuration * static_cast<double>(sample) /
                     static_cast<double>(sampleCount);
                 firstAtContact.state.postition =
                     first.state.postition + first.state.velocity * sampleTime;
@@ -678,7 +750,7 @@ std::vector<OverlapRegion> ConvexHullCollisionDetector::detectOverlaps(
 
                 double lower = previousTime;
                 double upper = sampleTime;
-                for (int refinement = 0; refinement < 10; ++refinement)
+                for (int refinement = 0; refinement < 6; ++refinement)
                 {
                     const double middle = 0.5 * (lower + upper);
                     SimulationBody firstMiddle = first;
